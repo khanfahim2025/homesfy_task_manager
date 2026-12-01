@@ -56,6 +56,7 @@ export function TaskEdit() {
         </Link>
       </div>
       <TaskCreateForm
+        taskId={id}
         initial={toInitial(task)}
         submitLabel="Save changes"
         onCancel={() => navigate(`/tasks/${id}`)}

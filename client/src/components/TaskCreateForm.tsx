@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AdjustmentsHorizontalIcon,
@@ -9,6 +9,8 @@ import {
   UsersIcon,
 } from '@heroicons/react/24/outline';
 import { api, ApiError } from '../api/client';
+import { RichTextEditor } from './RichTextEditor';
+import { IMAGE_TOKEN_RE, OWN_FILE_PREFIX, resolveDescriptionImages } from '../lib/descriptionImages';
 import type { Task, TaskCategory, TaskInput, TaskPriority, TaskStatus, Team } from '../types';
 import {
   CATEGORY_LABELS,
@@ -17,6 +19,7 @@ import {
   STATUS_LABELS,
   STATUS_ORDER,
   TEAM_LABELS,
+  TEAM_DESCRIPTIONS,
   TEAM_ORDER,
 } from '../lib/format';
 import { UserMultiSelect } from './UserMultiSelect';
@@ -25,6 +28,8 @@ import { DueDateTimeInput } from './DueDateTimeInput';
 import { useAuth } from '../context/AuthContext';
 
 interface Props {
+  /** Set when editing an existing task; pasted images upload into it before saving. */
+  taskId?: string;
   initial?: Partial<TaskInput>;
   submitLabel?: string;
   onSubmit: (data: TaskInput) => Promise<Task>;
@@ -64,6 +69,7 @@ function PanelTitle({
 }
 
 export function TaskCreateForm({
+  taskId: existingTaskId,
   initial,
   submitLabel = 'Create task',
   onSubmit,
@@ -99,6 +105,35 @@ export function TaskCreateForm({
   // Set once the task exists, so retrying after a failed upload never creates a duplicate.
   const savedTaskId = useRef<string | null>(null);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  // Images pasted into Details, not uploaded yet: `pending:<id>` → file + preview URL.
+  const [pastedImages, setPastedImages] = useState<Record<string, { file: File; preview: string }>>({});
+  const pastedRef = useRef(pastedImages);
+  pastedRef.current = pastedImages;
+  useEffect(() => () => Object.values(pastedRef.current).forEach((p) => URL.revokeObjectURL(p.preview)), []);
+  const hasDetailImages = new RegExp(IMAGE_TOKEN_RE.source).test(form.description ?? '');
+
+  const registerPastedFile = useCallback((file: File) => {
+    const key = `pending:${crypto.randomUUID()}`;
+    const entry = { file, preview: URL.createObjectURL(file) };
+    pastedRef.current = { ...pastedRef.current, [key]: entry };
+    setPastedImages(pastedRef.current);
+    return key;
+  }, []);
+
+  // Reads the ref so a freshly pasted file's preview is available before the next render.
+  const previewSrc = useCallback(
+    (url: string) =>
+      pastedRef.current[url]?.preview ?? (/^https?:\/\//i.test(url) || url.startsWith(OWN_FILE_PREFIX) ? url : null),
+    []
+  );
+
+  /** Uploads pasted/copied images and returns the details text pointing at stored files. */
+  const resolveImages = async (taskId: string, text: string) => {
+    const pending = new Map(Object.entries(pastedImages).map(([k, v]) => [k, v.file]));
+    const result = await resolveDescriptionImages(taskId, text, pending);
+    set('description', result.text);
+    return result;
+  };
 
   const showWebsiteDetails = isWebsiteCategory(form.category ?? 'website_development');
   const showBriefDetails = form.category === 'creative' || form.category === 'content_creation';
@@ -146,8 +181,32 @@ export function TaskCreateForm({
         payload.contentUrls = unused;
       }
 
+      // Editing: store pasted images first so the saved text already points at them.
+      let failedImages: string[] = [];
+      if (existingTaskId && hasDetailImages) {
+        const resolved = await resolveImages(existingTaskId, payload.description ?? '');
+        payload.description = resolved.text;
+        failedImages = resolved.failed;
+      }
+
+      const isFirstSave = !savedTaskId.current;
       const taskId = savedTaskId.current ?? (await onSubmit(payload)).id;
       savedTaskId.current = taskId;
+
+      // Creating: the task needed to exist before its images could be stored.
+      if (!existingTaskId && hasDetailImages) {
+        const text = payload.description ?? '';
+        const resolved = await resolveImages(taskId, text);
+        if (resolved.text !== text) await api.updateTask(taskId, { description: resolved.text });
+        failedImages = resolved.failed;
+      }
+      if (failedImages.length > 0 && isFirstSave) {
+        throw new ApiError(
+          0,
+          `Saved, but ${failedImages.length} image(s) could not be copied — that website blocks it, so they were kept as links. ` +
+            'Tip: right-click the image → "Copy image", then paste. Click the button again to continue.'
+        );
+      }
       if (pendingFiles.length > 0) {
         try {
           await api.uploadAttachments(taskId, pendingFiles);
@@ -224,17 +283,22 @@ export function TaskCreateForm({
 
           <div>
             <label className="label">Details</label>
-            <textarea
-              className="input min-h-[210px] resize-y text-sm leading-relaxed"
-              value={form.description}
-              onChange={(e) => set('description', e.target.value)}
-              placeholder="Describe the expected output, context, requirements, links, and what done should look like."
+            <RichTextEditor
+              className="input min-h-[210px] text-sm leading-relaxed"
+              value={form.description ?? ''}
+              onChange={(text) => set('description', text)}
+              previewSrc={previewSrc}
+              registerFile={registerPastedFile}
+              placeholder={'Describe the expected output, context, requirements, links, and what done should look like.\n\nPaste images straight in — e.g. type "Banner :-" then paste, or "Gallery :-" and paste several.'}
             />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Copy images from any website and paste them here. They're saved with the task.
+            </p>
           </div>
 
           <div>
             <label className="label">Team</label>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-3">
               {TEAM_ORDER.map((team) => (
                 <button
                   key={team}
@@ -249,7 +313,7 @@ export function TaskCreateForm({
                   <span className="min-w-0 text-left">
                     <span className="block truncate text-sm font-semibold">{TEAM_LABELS[team]}</span>
                     <span className="mt-0.5 block truncate text-[11px] text-slate-500">
-                      {team === 'tech' ? 'Product, website, QA, development' : 'Creative, content, campaigns'}
+                      {TEAM_DESCRIPTIONS[team]}
                     </span>
                   </span>
                 </button>

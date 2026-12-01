@@ -14,7 +14,7 @@ import {
 import { api, ApiError } from '../api/client';
 import type { Role, Team, User } from '../types';
 import { CopyButton } from '../components/CopyButton';
-import { getAvatarColor, getInitials, TEAM_LABELS, TEAM_ORDER } from '../lib/format';
+import { getAvatarColor, getInitials, TEAM_DESCRIPTIONS, TEAM_LABELS, TEAM_ORDER } from '../lib/format';
 
 type FilterTab = 'all' | 'active' | 'inactive';
 
@@ -257,7 +257,7 @@ function AddUserModal({
 
           <div>
             <label className="label">Team</label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {TEAM_ORDER.map((option) => (
                 <button
                   key={option}
@@ -271,7 +271,7 @@ function AddUserModal({
                 >
                   <p className="text-sm font-semibold text-slate-800">{TEAM_LABELS[option]}</p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {option === 'tech' ? 'Website, QA, product' : 'Creative, content, campaigns'}
+                    {TEAM_DESCRIPTIONS[option]}
                   </p>
                 </button>
               ))}
@@ -495,6 +495,7 @@ export function AdminUsers() {
     const managers = users.filter((u) => u.role === 'manager').length;
     const tech = users.filter((u) => u.team === 'tech').length;
     const digital = users.filter((u) => u.team === 'digital').length;
+    const creative = users.filter((u) => u.team === 'creative').length;
     return {
       total: users.length,
       active,
@@ -504,6 +505,7 @@ export function AdminUsers() {
       managers,
       tech,
       digital,
+      creative,
     };
   }, [users]);
 
@@ -554,11 +556,12 @@ export function AdminUsers() {
           </button>
         </div>
 
-        <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <StatCard label="Total team" value={stats.total} icon={UserGroupIcon} tone="cyan" />
           <StatCard label="Active" value={stats.active} icon={CheckCircleIcon} tone="green" />
           <StatCard label="Tech Team" value={stats.tech} icon={ShieldCheckIcon} tone="indigo" />
           <StatCard label="Digital Team" value={stats.digital} icon={UserPlusIcon} />
+          <StatCard label="Creative Team" value={stats.creative} icon={UserPlusIcon} />
         </div>
 
         {newInviteUrl && (

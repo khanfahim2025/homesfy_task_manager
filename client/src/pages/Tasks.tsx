@@ -28,6 +28,7 @@ import {
   STATUS_LABELS,
   STATUS_ORDER,
   TEAM_LABELS,
+  TEAM_BADGE_STYLES,
   TEAM_ORDER,
   formatDueDateTime,
   type KanbanColumnId,
@@ -38,6 +39,7 @@ import {
 } from '../lib/format';
 import { PriorityBadge, StatusBadge } from '../components/Badges';
 import { DueDateEditor } from '../components/DueDateEditor';
+import { stripImageTokens } from '../lib/descriptionImages';
 import { DomainLink } from '../components/DomainLink';
 import { useAuth } from '../context/AuthContext';
 
@@ -132,14 +134,14 @@ function TaskCard({ task }: { task: Task }) {
   return (
     <Link to={`/tasks/${task.id}`} className="task-card group">
       <div className="flex items-start justify-between gap-2">
-        <h3 className="text-sm font-semibold leading-snug text-slate-900 group-hover:text-[#1a6fa0]">
+        <h3 className="min-w-0 text-sm font-semibold leading-snug text-slate-900 [overflow-wrap:anywhere] group-hover:text-[#1a6fa0]">
           {task.title}
         </h3>
         <PriorityBadge priority={task.priority} />
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <span className="rounded-md bg-[#2fc6f6]/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#137fa8]">
+        <span className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${TEAM_BADGE_STYLES[task.team] ?? TEAM_BADGE_STYLES.tech}`}>
           {TEAM_LABELS[task.team]}
         </span>
         <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -153,16 +155,18 @@ function TaskCard({ task }: { task: Task }) {
       </div>
 
       {task.domainName && (
-        <div className="relative z-10 mt-1.5">
+        <div className="relative z-10 mt-1.5 min-w-0">
           <DomainLink
             domain={task.domainName}
             embedded
-            className="truncate text-xs font-medium"
+            className="block max-w-full truncate text-xs font-medium"
           />
         </div>
       )}
-      {task.description && (
-        <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-500">{task.description}</p>
+      {task.description && stripImageTokens(task.description) && (
+        <p className="mt-2 line-clamp-2 break-words text-xs leading-relaxed text-slate-500 [overflow-wrap:anywhere]">
+          {stripImageTokens(task.description)}
+        </p>
       )}
 
       <div className="mt-3">
@@ -410,6 +414,7 @@ export function Tasks() {
   const doneCount = filteredTasks.filter((t) => t.status === 'done' || t.status === 'closed').length;
   const techCount = filteredTasks.filter((t) => t.team === 'tech').length;
   const digitalCount = filteredTasks.filter((t) => t.team === 'digital').length;
+  const creativeCount = filteredTasks.filter((t) => t.team === 'creative').length;
   const assignedToMeCount = filteredTasks.filter(
     (t) => t.assigneeId === user?.id || t.assignees?.some((u) => u.id === user?.id)
   ).length;
@@ -440,7 +445,7 @@ export function Tasks() {
                   {user?.role === 'admin' && (
                     <>
                       <span className="text-slate-300">•</span>
-                      <span>Tech {techCount} · Digital {digitalCount}</span>
+                      <span>Tech {techCount} · Digital {digitalCount} · Creative {creativeCount}</span>
                     </>
                   )}
                 </div>

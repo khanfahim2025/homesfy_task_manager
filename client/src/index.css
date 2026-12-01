@@ -314,6 +314,12 @@
     @apply btn text-slate-600 hover:bg-slate-100 focus:ring-slate-300;
   }
 
+  .rich-editor {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: text;
+  }
+
   .input {
     @apply w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm shadow-sm placeholder:text-slate-400 focus:border-[#2fc6f6] focus:outline-none focus:ring-2 focus:ring-[#2fc6f6]/20;
   }

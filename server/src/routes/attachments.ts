@@ -10,10 +10,12 @@ import {
   objectExists,
   presignDownload,
   presignUpload,
+  putObject,
 } from '../lib/s3';
+import { fetchRemoteImage } from '../lib/remoteImage';
 import { assertTaskAccess } from '../lib/taskAccess';
 import { attachmentFolder, touchTask } from '../services/taskService';
-import { completeUploadsSchema, requestUploadsSchema } from '../validators/attachment';
+import { completeUploadsSchema, importImagesSchema, requestUploadsSchema } from '../validators/attachment';
 import type { AuthedEnv } from '../types';
 
 const uploadedBy = { select: { id: true, name: true } } as const;
@@ -26,7 +28,7 @@ export const taskAttachmentsRouter = new Hono<AuthedEnv>();
 
 taskAttachmentsRouter.get('/', async (c) => {
   const attachments = await c.var.db.attachment.findMany({
-    where: { taskId: c.req.param('id') },
+    where: { taskId: c.req.param('id'), commentId: null },
     include: { uploadedBy },
     orderBy: { createdAt: 'desc' },
   });
@@ -51,40 +53,88 @@ taskAttachmentsRouter.post('/uploads', async (c) => {
   return c.json({ uploads });
 });
 
-taskAttachmentsRouter.post('/', async (c) => {
-  const taskId = c.req.param('id')!;
-  const { files } = completeUploadsSchema.parse(await c.req.json());
+type UploadedFile = { storedName: string; name: string; type: string };
 
-  // Only accept files uploaded into this task's folder.
-  const folder = await attachmentFolder(c.var.db, taskId);
+/**
+ * Checks that each file was uploaded into this task's S3 folder and returns the
+ * rows to store. Throws if any upload is missing. Shared with comment uploads.
+ */
+export async function verifiedUploads(
+  db: AuthedEnv['Variables']['db'],
+  env: AuthedEnv['Bindings'],
+  taskId: string,
+  userId: string,
+  files: UploadedFile[]
+) {
+  const folder = await attachmentFolder(db, taskId);
   const present = await Promise.all(
     files.map(
       (f) =>
         isStoredName(f.storedName) &&
         f.storedName.startsWith(`${folder}/`) &&
-        objectExists(c.env, f.storedName)
+        objectExists(env, f.storedName)
     )
   );
   const missing = files.find((_, i) => !present[i]);
   if (missing) throw new AppError(400, `Upload of "${missing.name}" did not complete`, 'UPLOAD_MISSING');
 
+  return files.map((file) => ({
+    taskId,
+    uploadedById: userId,
+    fileName: file.name,
+    fileUrl: `${FILE_URL_PREFIX}${file.storedName}`,
+    mimeType: file.type,
+    type: classifyAttachment(file.name, file.type),
+  }));
+}
+
+taskAttachmentsRouter.post('/', async (c) => {
+  const taskId = c.req.param('id')!;
+  const { files } = completeUploadsSchema.parse(await c.req.json());
+  const rows = await verifiedUploads(c.var.db, c.env, taskId, c.var.user.id, files);
   const attachments = await Promise.all(
-    files.map((file) =>
-      c.var.db.attachment.create({
-        data: {
-          taskId,
-          uploadedById: c.var.user.id,
-          fileName: file.name,
-          fileUrl: `${FILE_URL_PREFIX}${file.storedName}`,
-          mimeType: file.type,
-          type: classifyAttachment(file.name, file.type),
-        },
-        include: { uploadedBy },
-      })
-    )
+    rows.map((data) => c.var.db.attachment.create({ data, include: { uploadedBy } }))
   );
   await touchTask(c.var.db, taskId, c.var.user.id);
   return c.json({ attachments }, 201);
+});
+
+/**
+ * Images copied from other websites (pasted into the task details): the Worker
+ * downloads each one and stores it like an uploaded file. Each URL succeeds or
+ * fails on its own, so one blocked image doesn't lose the rest.
+ */
+taskAttachmentsRouter.post('/import', async (c) => {
+  const taskId = c.req.param('id')!;
+  const { urls } = importImagesSchema.parse(await c.req.json());
+  const maxBytes = Number(c.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
+  const folder = await attachmentFolder(c.var.db, taskId);
+
+  const results = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        const image = await fetchRemoteImage(url, maxBytes);
+        const storedName = newStoredName(folder, image.name);
+        await putObject(c.env, storedName, image.body, image.type);
+        const attachment = await c.var.db.attachment.create({
+          data: {
+            taskId,
+            uploadedById: c.var.user.id,
+            fileName: image.name,
+            fileUrl: `${FILE_URL_PREFIX}${storedName}`,
+            mimeType: image.type,
+            type: 'image',
+          },
+          include: { uploadedBy },
+        });
+        return { url, attachment };
+      } catch (err) {
+        return { url, error: err instanceof Error ? err.message : 'Could not copy this image' };
+      }
+    })
+  );
+  if (results.some((r) => 'attachment' in r)) await touchTask(c.var.db, taskId, c.var.user.id);
+  return c.json({ results });
 });
 
 taskAttachmentsRouter.delete('/:attachmentId', async (c) => {

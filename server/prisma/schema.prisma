@@ -125,8 +125,9 @@ model Comment {
   body      String
   createdAt DateTime @default(now()) @map("created_at")
 
-  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  author User @relation(fields: [authorId], references: [id])
+  task        Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author      User         @relation(fields: [authorId], references: [id])
+  attachments Attachment[]
 
   @@index([taskId])
   @@map("comments")
@@ -140,12 +141,16 @@ model Attachment {
   mimeType     String?        @map("mime_type")
   type         AttachmentType
   uploadedById String         @map("uploaded_by")
+  /// Set when the file was posted with a comment; null for the task's own attachments.
+  commentId    String?        @map("comment_id")
   createdAt    DateTime       @default(now()) @map("created_at")
 
-  task       Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  uploadedBy User @relation(fields: [uploadedById], references: [id])
+  task       Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  uploadedBy User     @relation(fields: [uploadedById], references: [id])
+  comment    Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
 
   @@index([taskId])
+  @@index([commentId])
   @@index([fileUrl])
   @@map("attachments")
 }
@@ -239,6 +244,7 @@ enum TaskCategory {
 enum Team {
   tech
   digital
+  creative
 }
 
 enum UserRole {

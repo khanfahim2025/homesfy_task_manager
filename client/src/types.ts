@@ -1,5 +1,5 @@
 export type Role = 'admin' | 'manager' | 'member';
-export type Team = 'tech' | 'digital';
+export type Team = 'tech' | 'digital' | 'creative';
 export type TaskStatus = 'new' | 'assigned' | 'accepted' | 'in_progress' | 'done' | 'closed';
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskCategory = 'general' | 'mis' | 'website_development' | 'creative' | 'content_creation';
@@ -39,6 +39,7 @@ export interface Comment {
   body: string;
   createdAt: string;
   author: UserRef;
+  attachments?: Attachment[];
 }
 
 export interface Attachment {

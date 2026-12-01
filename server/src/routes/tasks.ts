@@ -151,10 +151,15 @@ tasksRouter.get('/:id', async (c) => {
     include: {
       ...taskInclude,
       comments: {
-        include: { author: { select: { id: true, name: true, email: true, avatarUrl: true } } },
+        include: {
+          author: { select: { id: true, name: true, email: true, avatarUrl: true } },
+          attachments: { orderBy: { createdAt: 'asc' } },
+        },
         orderBy: { createdAt: 'asc' },
       },
+      // Files posted with a comment are shown on that comment, not here.
       attachments: {
+        where: { commentId: null },
         include: { uploadedBy: { select: { id: true, name: true } } },
         orderBy: { createdAt: 'desc' },
       },

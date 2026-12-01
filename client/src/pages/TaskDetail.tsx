@@ -23,6 +23,15 @@ import { useAuth } from '../context/AuthContext';
 import { embedIframeHtml, embedPreviewSrc } from '../lib/embedPreview';
 import { encodeMentions } from '../lib/mentions';
 import { CommentBody, MentionInput } from '../components/MentionInput';
+import { RichDescription } from '../components/RichDescription';
+import { ownImageUrls } from '../lib/descriptionImages';
+import {
+  CommentAttachments,
+  CommentMediaButton,
+  MAX_COMMENT_FILES,
+  PendingCommentFiles,
+  isMediaFile,
+} from '../components/CommentMedia';
 import { Linkify } from '../components/Linkify';
 
 function statusButtonClass(status: TaskStatus, isActive: boolean, centered = false): string {
@@ -74,6 +83,8 @@ export function TaskDetail() {
   const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [peopleDirty, setPeopleDirty] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [commentFiles, setCommentFiles] = useState<File[]>([]);
+  const [commentError, setCommentError] = useState<string | null>(null);
 
   const { data: task, isLoading } = useQuery({
     queryKey: ['task', id],
@@ -100,17 +111,36 @@ export function TaskDetail() {
     onSuccess: invalidate,
   });
   const commentMutation = useMutation({
-    mutationFn: (body: string) => api.addComment(id, body),
+    mutationFn: ({ body, files }: { body: string; files: File[] }) => api.addComment(id, body, files),
     onSuccess: () => {
       setComment('');
       setMentioned([]);
+      setCommentFiles([]);
+      setCommentError(null);
       invalidate();
+    },
+    onError: (err) => {
+      setCommentError(err instanceof ApiError ? err.message : 'Could not post the comment. Please try again.');
     },
   });
   const submitComment = () => {
     const text = comment.trim();
-    if (!text || commentMutation.isPending) return;
-    commentMutation.mutate(encodeMentions(text, mentioned));
+    if ((!text && commentFiles.length === 0) || commentMutation.isPending) return;
+    commentMutation.mutate({ body: text ? encodeMentions(text, mentioned) : '', files: commentFiles });
+  };
+  const addCommentFiles = (incoming: File[]) => {
+    const media = incoming.filter(isMediaFile);
+    const skipped = incoming.length - media.length;
+    const merged = [...commentFiles, ...media];
+    const tooMany = merged.length > MAX_COMMENT_FILES;
+    setCommentFiles(merged.slice(0, MAX_COMMENT_FILES));
+    setCommentError(
+      skipped > 0
+        ? 'Only images and videos can be added to a comment.'
+        : tooMany
+          ? `Up to ${MAX_COMMENT_FILES} files per comment.`
+          : null
+    );
   };
   const uploadMutation = useMutation({
     mutationFn: (files: File[]) => api.uploadAttachments(id, files),
@@ -147,6 +177,9 @@ export function TaskDetail() {
 
   // The admin and the task's creator can edit and delete it.
   const canEdit = user?.role === 'admin' || user?.id === task.creatorId;
+  // Images shown inside the details aren't repeated in the Attachments list.
+  const inlineImages = ownImageUrls(task.description);
+  const fileAttachments = (task.attachments ?? []).filter((a) => !inlineImages.has(a.fileUrl));
   const assignees = task.assignees ?? (task.assignee ? [task.assignee] : []);
 
   return (
@@ -193,9 +226,9 @@ export function TaskDetail() {
             </div>
 
             {task.description && (
-              <p className="mt-4 whitespace-pre-wrap break-words text-slate-700 [overflow-wrap:anywhere]">
-                <Linkify text={task.description} />
-              </p>
+              <div className="mt-4">
+                <RichDescription text={task.description} />
+              </div>
             )}
           </div>
 
@@ -304,17 +337,17 @@ export function TaskDetail() {
                 Upload images, videos, or documents — add anytime if you forgot
               </p>
             </div>
-            {task.attachments && task.attachments.length > 0 && (
+            {fileAttachments.length > 0 && (
               <div className="mb-4">
                 <AttachmentThumbnailGrid
-                  attachments={task.attachments}
+                  attachments={fileAttachments}
                   onDelete={(attachmentId) => deleteAttachmentMutation.mutate(attachmentId)}
                   deletingId={deleteAttachmentMutation.isPending ? deleteAttachmentMutation.variables : null}
                 />
               </div>
             )}
             <AttachmentUploadZone
-              compact={Boolean(task.attachments?.length)}
+              compact={fileAttachments.length > 0}
               uploading={uploadMutation.isPending}
               onUpload={(files) => uploadMutation.mutate(files)}
             />
@@ -335,7 +368,8 @@ export function TaskDetail() {
                       <span className="text-sm font-medium text-slate-800">{c.author.name}</span>
                       <span className="text-xs text-slate-400">{formatDateTime(c.createdAt)}</span>
                     </div>
-                    <CommentBody body={c.body} currentUserId={user?.id} />
+                    {c.body && <CommentBody body={c.body} currentUserId={user?.id} />}
+                    {c.attachments && <CommentAttachments attachments={c.attachments} />}
                   </div>
                 ))
               ) : (
@@ -344,25 +378,55 @@ export function TaskDetail() {
             </div>
 
             <form
-              className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-start"
+              className="mt-4 space-y-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 submitComment();
               }}
-            >
-              <MentionInput
-                placeholder="Add a comment… type @ to tag someone"
-                value={comment}
-                onChange={setComment}
-                onMention={(u) =>
-                  setMentioned((prev) => (prev.some((p) => p.id === u.id) ? prev : [...prev, u]))
+              onPaste={(e) => {
+                const pasted = Array.from(e.clipboardData.files ?? []);
+                if (pasted.length > 0) {
+                  e.preventDefault();
+                  addCommentFiles(pasted);
                 }
-                onSubmit={submitComment}
-                users={users.filter((u) => u.id !== user?.id)}
+              }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                const dropped = Array.from(e.dataTransfer.files ?? []);
+                if (dropped.length > 0) {
+                  e.preventDefault();
+                  addCommentFiles(dropped);
+                }
+              }}
+            >
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                <MentionInput
+                  placeholder="Add a comment… type @ to tag someone"
+                  value={comment}
+                  onChange={setComment}
+                  onMention={(u) =>
+                    setMentioned((prev) => (prev.some((p) => p.id === u.id) ? prev : [...prev, u]))
+                  }
+                  onSubmit={submitComment}
+                  users={users.filter((u) => u.id !== user?.id)}
+                />
+                <div className="flex shrink-0 gap-2">
+                  <CommentMediaButton onPick={addCommentFiles} disabled={commentMutation.isPending} />
+                  <button type="submit" className="btn-primary" disabled={commentMutation.isPending}>
+                    {commentMutation.isPending ? (commentFiles.length ? 'Uploading…' : 'Posting…') : 'Post'}
+                  </button>
+                </div>
+              </div>
+              <PendingCommentFiles
+                files={commentFiles}
+                disabled={commentMutation.isPending}
+                onRemove={(i) => setCommentFiles((prev) => prev.filter((_, j) => j !== i))}
               />
-              <button type="submit" className="btn-primary" disabled={commentMutation.isPending}>
-                Post
-              </button>
+              {commentError && (
+                <p className="text-sm text-red-600" role="alert">
+                  {commentError}
+                </p>
+              )}
             </form>
           </div>
         </div>

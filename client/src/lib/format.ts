@@ -58,9 +58,23 @@ export function isWebsiteCategory(category: TaskCategory): boolean {
 export const TEAM_LABELS: Record<Team, string> = {
   tech: 'Tech Team',
   digital: 'Digital Team',
+  creative: 'Creative Team',
 };
 
-export const TEAM_ORDER: Team[] = ['tech', 'digital'];
+export const TEAM_ORDER: Team[] = ['tech', 'digital', 'creative'];
+
+export const TEAM_DESCRIPTIONS: Record<Team, string> = {
+  tech: 'Product, website, QA, development',
+  digital: 'Content, campaigns, marketing',
+  creative: 'Design, banners, creatives',
+};
+
+/** Card/badge colours, so each team is recognisable at a glance. */
+export const TEAM_BADGE_STYLES: Record<Team, string> = {
+  tech: 'bg-[#2fc6f6]/10 text-[#137fa8]',
+  digital: 'bg-violet-500/10 text-violet-600 dark:text-violet-300',
+  creative: 'bg-pink-500/10 text-pink-600 dark:text-pink-300',
+};
 
 export const STATUS_STYLES: Record<TaskStatus, string> = {
   new: 'bg-slate-100 text-slate-600',

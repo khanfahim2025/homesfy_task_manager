@@ -31,6 +31,7 @@ export function DomainLink({
       <span
         role="link"
         tabIndex={0}
+        title={domain}
         className={`cursor-pointer ${linkClass}`}
         onClick={openLink}
         onMouseDown={(e) => {

@@ -18,3 +18,8 @@ export const completeUploadsSchema = z.object({
     .min(1)
     .max(MAX_FILES_PER_REQUEST),
 });
+
+/** Image URLs copied from other websites, to be fetched and stored in S3. */
+export const importImagesSchema = z.object({
+  urls: z.array(z.string().trim().url().max(4000)).min(1).max(MAX_FILES_PER_REQUEST),
+});

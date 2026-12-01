@@ -59,6 +59,29 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+/** PUTs files straight to S3 via presigned URLs; returns what the server needs to record them. */
+async function uploadFilesToS3(taskId: string, files: File[]) {
+  if (files.length === 0) return [];
+  const meta = files.map((f) => ({
+    name: f.name,
+    type: f.type || 'application/octet-stream',
+    size: f.size,
+  }));
+  const { uploads } = await request<{ uploads: { storedName: string; uploadUrl: string }[] }>(
+    `/tasks/${taskId}/attachments/uploads`,
+    { method: 'POST', body: JSON.stringify({ files: meta }) }
+  );
+  await runLimited(files, UPLOAD_CONCURRENCY, async (file, i) => {
+    const res = await fetch(uploads[i].uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': meta[i].type },
+      body: file,
+    });
+    if (!res.ok) throw new ApiError(res.status, `Upload failed for "${file.name}"`);
+  });
+  return meta.map((m, i) => ({ storedName: uploads[i].storedName, name: m.name, type: m.type }));
+}
+
 export const api = {
   // auth
   getConfig: () => request<AppConfig>('/auth/config'),
@@ -147,45 +170,33 @@ export const api = {
   deleteTask: (id: string) => request<{ ok: true }>(`/tasks/${id}`, { method: 'DELETE' }),
 
   // comments
-  addComment: (taskId: string, body: string) =>
-    request<{ comment: Comment }>(`/tasks/${taskId}/comments`, {
+  /** Images/videos go to S3 first, then the comment is saved with them. */
+  addComment: async (taskId: string, body: string, files: File[] = []) => {
+    const attachments = await uploadFilesToS3(taskId, files);
+    return request<{ comment: Comment }>(`/tasks/${taskId}/comments`, {
       method: 'POST',
-      body: JSON.stringify({ body }),
-    }).then((r) => r.comment),
+      body: JSON.stringify({ body, attachments }),
+    }).then((r) => r.comment);
+  },
   deleteComment: (taskId: string, commentId: string) =>
     request<{ ok: true }>(`/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' }),
 
   // attachments: files go straight to S3 via presigned URLs, then get recorded.
   uploadAttachments: async (taskId: string, files: File[]) => {
     if (files.length === 0) return [];
-    const meta = files.map((f) => ({
-      name: f.name,
-      type: f.type || 'application/octet-stream',
-      size: f.size,
-    }));
-    const { uploads } = await request<{ uploads: { storedName: string; uploadUrl: string }[] }>(
-      `/tasks/${taskId}/attachments/uploads`,
-      { method: 'POST', body: JSON.stringify({ files: meta }) }
-    );
-    await runLimited(files, UPLOAD_CONCURRENCY, async (file, i) => {
-      const res = await fetch(uploads[i].uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': meta[i].type },
-        body: file,
-      });
-      if (!res.ok) throw new ApiError(res.status, `Upload failed for "${file.name}"`);
-    });
+    const uploaded = await uploadFilesToS3(taskId, files);
     const { attachments } = await request<{ attachments: Attachment[] }>(
       `/tasks/${taskId}/attachments`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          files: meta.map((m, i) => ({ storedName: uploads[i].storedName, name: m.name, type: m.type })),
-        }),
-      }
+      { method: 'POST', body: JSON.stringify({ files: uploaded }) }
     );
     return attachments;
   },
+  /** Copies images from other websites into the task's storage (one result per URL). */
+  importImages: (taskId: string, urls: string[]) =>
+    request<{ results: { url: string; attachment?: Attachment; error?: string }[] }>(
+      `/tasks/${taskId}/attachments/import`,
+      { method: 'POST', body: JSON.stringify({ urls }) }
+    ).then((r) => r.results),
   deleteAttachment: (taskId: string, attachmentId: string) =>
     request<{ ok: true }>(`/tasks/${taskId}/attachments/${attachmentId}`, { method: 'DELETE' }),
 };

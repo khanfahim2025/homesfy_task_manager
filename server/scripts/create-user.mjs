@@ -2,7 +2,7 @@
 // Create a user, or reset an existing user's password/role, directly in D1.
 //
 //   npm run user:create -w server -- <email> <password> [name] [--role admin|manager|member]
-//                                     [--team tech|digital] [--remote]
+//                                     [--team tech|digital|creative] [--remote]
 //
 // Uses the local dev database unless --remote is given.
 import { execFileSync } from 'node:child_process';

@@ -123,3 +123,14 @@ export async function deleteObject(env: Bindings, fileUrl: string): Promise<void
   const res = await fetch(await presign(env, name, 'DELETE', SERVER_TTL_S), { method: 'DELETE' });
   if (!res.ok) console.error(`[s3] DELETE ${name} → ${res.status}`);
 }
+
+/** Server-side upload, used when the Worker itself fetched the file (e.g. an image pasted from another site). */
+export async function putObject(env: Bindings, name: string, body: ArrayBuffer, contentType: string): Promise<void> {
+  const headers = { 'content-type': contentType, 'content-length': String(body.byteLength) };
+  const res = await fetch(await presign(env, name, 'PUT', SERVER_TTL_S, headers), {
+    method: 'PUT',
+    headers,
+    body,
+  });
+  if (!res.ok) throw new Error(`S3 PUT ${name} → ${res.status}`);
+}
