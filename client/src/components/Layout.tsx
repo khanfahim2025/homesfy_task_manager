@@ -20,6 +20,7 @@ import { getAvatarColor, getInitials } from '../lib/format';
 import { TaskNotificationWatcher } from './TaskNotificationWatcher';
 import { NotificationBell } from './NotificationBell';
 import { QuickTaskSearch } from './QuickTaskSearch';
+import { canManagePeople, ROLE_LABELS } from '../lib/roles';
 
 const SIDEBAR_COLLAPSED_KEY = 'homesfy:sidebarCollapsed';
 
@@ -124,7 +125,7 @@ export function Layout() {
         <nav className={`sidebar-nav ${collapsed ? 'lg:px-2' : ''}`}>
           {!collapsed && <p className="sidebar-section-label">Workspace</p>}
           {sidebarLink('/tasks', 'Tickets', RectangleStackIcon, isTasks)}
-          {user?.role === 'admin' &&
+          {canManagePeople(user) &&
             sidebarLink('/admin/users', 'Team', UsersIcon, isAdminUsers)}
           {!collapsed && (
             <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
@@ -167,7 +168,7 @@ export function Layout() {
             </div>
             <div className={`sidebar-user-meta ${collapsed ? 'lg:hidden' : ''}`}>
               <div className="sidebar-user-name">{user?.name}</div>
-              <div className="sidebar-user-role">{user?.role}</div>
+              <div className="sidebar-user-role">{user ? ROLE_LABELS[user.role] : ""}</div>
             </div>
           </div>
         </div>

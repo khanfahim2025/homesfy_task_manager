@@ -4,6 +4,7 @@ import { createAuthToken } from '../lib/authTokens';
 import { inviteEmail, sendEmail } from '../lib/email';
 import { forgetCachedUser, requireAdmin } from '../middleware/auth';
 import { createUserSchema, updateUserSchema } from '../validators/user';
+import { isMainAdmin } from '../lib/taskAccess';
 import type { AuthedEnv } from '../types';
 
 export const usersRouter = new Hono<AuthedEnv>();
@@ -17,22 +18,53 @@ const select = {
   isActive: true,
   avatarUrl: true,
   createdAt: true,
+  defaultObserverIds: true,
 } as const;
+
+/** Stored as a JSON string; sent as an array. */
+function withObserverList<T extends { defaultObserverIds?: string | null }>(user: T) {
+  let ids: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(user.defaultObserverIds ?? '[]');
+    if (Array.isArray(parsed)) ids = parsed.filter((v): v is string => typeof v === 'string');
+  } catch {
+    /* treat as none */
+  }
+  return { ...user, defaultObserverIds: ids };
+}
 
 usersRouter.get('/assignable', async (c) => {
   const users = await c.var.db.user.findMany({
     where: { isActive: true },
-    select: { id: true, name: true, email: true, role: true, team: true, avatarUrl: true },
+    select: { id: true, name: true, email: true, role: true, team: true, avatarUrl: true, defaultObserverIds: true },
     orderBy: { name: 'asc' },
   });
-  return c.json({ users });
+  return c.json({ users: users.map(withObserverList) });
 });
 
 usersRouter.use('*', requireAdmin);
 
+/**
+ * Team admins manage only their own team's people, can't move anyone between
+ * teams, and can't touch main admins. Main admins manage everyone.
+ */
+async function assertCanManage(c: Context<AuthedEnv>, targetId: string) {
+  const me = c.var.user;
+  if (isMainAdmin(me)) return;
+  const target = await c.var.db.user.findUniqueOrThrow({ where: { id: targetId }, select: { team: true, role: true } });
+  if (target.team !== me.team || target.role === 'super_admin') {
+    throw new AppError(403, 'You can only manage people in your own team', 'FORBIDDEN');
+  }
+}
+
 usersRouter.get('/', async (c) => {
-  const users = await c.var.db.user.findMany({ select, orderBy: { name: 'asc' } });
-  return c.json({ users });
+  const me = c.var.user;
+  const users = await c.var.db.user.findMany({
+    where: isMainAdmin(me) ? {} : { team: me.team },
+    select,
+    orderBy: { name: 'asc' },
+  });
+  return c.json({ users: users.map(withObserverList) });
 });
 
 async function inviteUser(c: Context<AuthedEnv>, user: { id: string; email: string; name: string }) {
@@ -49,7 +81,15 @@ async function inviteUser(c: Context<AuthedEnv>, user: { id: string; email: stri
 }
 
 usersRouter.post('/', async (c) => {
-  const { email, name, role, team } = createUserSchema.parse(await c.req.json());
+  const input = createUserSchema.parse(await c.req.json());
+  const me = c.var.user;
+  const { email, name } = input;
+  // Team admins add people to their own team only, and can't create main admins.
+  const team = isMainAdmin(me) ? input.team : me.team;
+  if (!isMainAdmin(me) && input.role === 'super_admin') {
+    throw new AppError(403, 'Only a main admin can create main admins', 'FORBIDDEN');
+  }
+  const role = input.role;
   const domain = c.env.ALLOWED_EMAIL_DOMAIN;
   if (domain && email.split('@')[1] !== domain.toLowerCase()) {
     throw new AppError(403, `Only @${domain} accounts are allowed`, 'BAD_DOMAIN');
@@ -63,10 +103,11 @@ usersRouter.post('/', async (c) => {
     select,
   });
   const inviteUrl = await inviteUser(c, user);
-  return c.json({ user, inviteUrl }, 201);
+  return c.json({ user: withObserverList(user), inviteUrl }, 201);
 });
 
 usersRouter.post('/:id/invite-link', async (c) => {
+  await assertCanManage(c, c.req.param('id'));
   const user = await c.var.db.user.findUniqueOrThrow({
     where: { id: c.req.param('id') },
     select: { id: true, email: true, name: true, isActive: true },
@@ -76,6 +117,7 @@ usersRouter.post('/:id/invite-link', async (c) => {
 });
 
 usersRouter.post('/:id/login-link', async (c) => {
+  await assertCanManage(c, c.req.param('id'));
   const user = await c.var.db.user.findUniqueOrThrow({
     where: { id: c.req.param('id') },
     select: { id: true, email: true, isActive: true },
@@ -91,16 +133,28 @@ usersRouter.post('/:id/login-link', async (c) => {
 });
 
 usersRouter.patch('/:id', async (c) => {
-  const input = updateUserSchema.parse(await c.req.json());
-  // Deactivating also ends every session the user has open.
-  const data = input.isActive === false ? { ...input, sessionVersion: { increment: 1 } } : input;
+  const { defaultObserverIds, ...input } = updateUserSchema.parse(await c.req.json());
+  await assertCanManage(c, c.req.param('id'));
+  if (!isMainAdmin(c.var.user)) {
+    if (input.team !== undefined && input.team !== c.var.user.team) {
+      throw new AppError(403, 'Only a main admin can move people between teams', 'FORBIDDEN');
+    }
+    if (input.role === 'super_admin') throw new AppError(403, 'Only a main admin can make main admins', 'FORBIDDEN');
+  }
+  const data = {
+    ...input,
+    ...(defaultObserverIds !== undefined ? { defaultObserverIds: JSON.stringify([...new Set(defaultObserverIds)]) } : {}),
+    // Deactivating also ends every session the user has open.
+    ...(input.isActive === false ? { sessionVersion: { increment: 1 } } : {}),
+  };
   const user = await c.var.db.user.update({ where: { id: c.req.param('id') }, data, select });
   forgetCachedUser(user.id);
-  return c.json({ user });
+  return c.json({ user: withObserverList(user) });
 });
 
 /** Signs the user out on every device (their existing cookies stop working). */
 usersRouter.post('/:id/sign-out', async (c) => {
+  await assertCanManage(c, c.req.param('id'));
   const user = await c.var.db.user.update({
     where: { id: c.req.param('id') },
     data: { sessionVersion: { increment: 1 } },

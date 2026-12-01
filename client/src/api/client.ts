@@ -115,7 +115,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
-  updateUser: (id: string, input: { name?: string; role?: string; team?: string; isActive?: boolean }) =>
+  updateUser: (
+    id: string,
+    input: { name?: string; role?: string; team?: string; isActive?: boolean; defaultObserverIds?: string[] }
+  ) =>
     request<{ user: User }>(`/users/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(input),

@@ -20,6 +20,8 @@ model User {
   passwordHash String?  @map("password_hash")
   /// Bumped to sign the user out everywhere: cookies carrying an older value stop working.
   sessionVersion Int    @default(0) @map("session_version")
+  /// Finance Team: who is added as observer by default when this person is assignee (JSON array of user ids).
+  defaultObserverIds String? @map("default_observer_ids")
 
   attachments            Attachment[]
   comments               Comment[]
@@ -83,6 +85,13 @@ model Task {
   contentText    String? @map("content_text")
   contentUrls    String? @map("content_urls")
 
+  /// Repeat rule as JSON, e.g. {"freq":"weekly","days":[1,4]}. Set on the original task only.
+  recurrence         String? @map("recurrence")
+  /// For a copy made by a repeat rule: the original task's id.
+  recurrenceParentId String? @map("recurrence_parent_id")
+  /// Last day (YYYY-MM-DD, India time) a copy was made, so the daily job never makes two.
+  recurrenceLastDate String? @map("recurrence_last_date")
+
   assignee     User?               @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: Restrict)
   creator      User                @relation("TaskCreator", fields: [creatorId], references: [id])
   updatedBy    User?               @relation("TaskUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
@@ -100,6 +109,7 @@ model Task {
   @@index([team])
   @@index([creatorId])
   @@index([updatedAt])
+  @@index([recurrenceParentId])
   @@map("tasks")
 }
 
@@ -245,9 +255,13 @@ enum Team {
   tech
   digital
   creative
+  finance
 }
 
 enum UserRole {
+  /// Main admin: every team's tasks and all users.
+  super_admin
+  /// Team admin: their own team's tasks and people.
   admin
   manager
   member

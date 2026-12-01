@@ -4,6 +4,7 @@ import { Layout } from './components/Layout';
 import { Login } from './pages/Login';
 import { Tasks } from './pages/Tasks';
 import { lazy, Suspense, type ReactNode } from 'react';
+import { canManagePeople } from './lib/roles';
 
 // Less-visited pages load on demand to keep the first page load small.
 const TaskNew = lazy(() => import('./pages/TaskNew').then((m) => ({ default: m.TaskNew })));
@@ -29,7 +30,7 @@ function Protected({ children }: { children: ReactNode }) {
 
 function AdminOnly({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  if (user?.role !== 'admin') return <Navigate to="/tasks" replace />;
+  if (!canManagePeople(user)) return <Navigate to="/tasks" replace />;
   return <>{children}</>;
 }
 

@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { TaskCreateForm } from '../components/TaskCreateForm';
 import { useAuth } from '../context/AuthContext';
 import type { Task, TaskInput } from '../types';
+import { canEditTask } from '../lib/roles';
 
 function toInitial(task: Task): Partial<TaskInput> {
   return {
@@ -27,6 +28,7 @@ function toInitial(task: Task): Partial<TaskInput> {
     gtmBody: task.gtmBody ?? '',
     contentText: task.contentText ?? '',
     contentUrls: task.contentUrls ?? '',
+    recurrence: task.recurrence ?? null,
   };
 }
 
@@ -43,7 +45,7 @@ export function TaskEdit() {
   if (isLoading) return <div className="page-shell text-slate-500">Loading…</div>;
   if (error || !task) return <Navigate to="/tasks" replace />;
   // Only the admin or the person who created the task can edit it.
-  if (user?.role !== 'admin' && user?.id !== task.creatorId) {
+  if (!canEditTask(user, task)) {
     return <Navigate to={`/tasks/${id}`} replace />;
   }
 

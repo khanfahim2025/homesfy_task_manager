@@ -46,9 +46,10 @@ export const requireAuth = createMiddleware<AppEnv & { Variables: { user: User }
   await next();
 });
 
+/** Main admins and team admins (team admins are limited to their own team in the routes). */
 export const requireAdmin = createMiddleware<AppEnv & { Variables: { user: User } }>(async (c, next) => {
   const user = c.get('user');
   if (!user) throw new AppError(401, 'Authentication required', 'UNAUTHENTICATED');
-  if (user.role !== 'admin') throw new AppError(403, 'Admin access required', 'FORBIDDEN');
+  if (user.role !== 'super_admin' && user.role !== 'admin') throw new AppError(403, 'Admin access required', 'FORBIDDEN');
   await next();
 });

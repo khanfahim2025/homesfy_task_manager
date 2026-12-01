@@ -4,12 +4,15 @@ import { parseLocationEmbed } from '../lib/locationEmbed';
 import { normalizeDomain } from '../lib/domain';
 import { readTasksVersion } from '../live';
 import { AppError } from '../lib/errors';
+import { stringifyRecurrence } from '../lib/recurrence';
 import { timestampsForStatusChange } from '../lib/taskTimestamps';
 import {
   assertTaskAccess,
   assertTaskDeleteAccess,
   canManageTeam,
-  memberTaskVisibilityWhere,
+  canEditTask,
+  isMainAdmin,
+  taskVisibilityWhere,
 } from '../lib/taskAccess';
 import {
   buildMemberCreateData,
@@ -31,7 +34,7 @@ export const tasksRouter = new Hono<AuthedEnv>();
 type TaskQuery = ReturnType<typeof taskQuerySchema.parse>;
 
 function visibleWhere(user: User): Prisma.TaskWhereInput {
-  return user.role === 'admin' ? {} : memberTaskVisibilityWhere(user);
+  return taskVisibilityWhere(user);
 }
 
 function buildTaskListWhere(user: User, query: TaskQuery): Prisma.TaskWhereInput {
@@ -114,12 +117,16 @@ tasksRouter.post('/', async (c) => {
     category !== 'website_development'
   );
 
+  // Only main admins pick a team; everyone else's tasks go to their own team.
+  const team = isMainAdmin(user) ? (input.team ?? user.team) : user.team;
   const data: Prisma.TaskCreateInput = {
     title: input.title,
     status: input.status ?? 'new',
     priority: input.priority ?? 'medium',
     category,
-    team: user.role === 'admin' ? (input.team ?? user.team) : user.team,
+    team,
+    // Repeating tasks are a Finance Team feature.
+    recurrence: team === 'finance' ? stringifyRecurrence(input.recurrence) : null,
     effortPoints: input.effortPoints ?? 5,
     dueDate: input.dueDate ? new Date(input.dueDate) : null,
     project: { connect: { id: projectId } },
@@ -168,7 +175,7 @@ tasksRouter.get('/:id', async (c) => {
   return c.json({ task: serializeTask(task) });
 });
 
-/** Anyone on a task may change these; everything else needs the admin or the creator. */
+/** Anyone on a task may change these; everything else needs a main admin, the team admin, or the creator. */
 const OPEN_FIELDS = new Set(['status', 'dueDate', 'assigneeId', 'assigneeIds', 'observerIds', 'participantIds']);
 
 tasksRouter.patch('/:id', async (c) => {
@@ -179,9 +186,9 @@ tasksRouter.patch('/:id', async (c) => {
     where: { id },
     include: { assignees: { select: { user_id: true } }, project: { select: { primaryDomain: true } } },
   });
-  const canEdit = user.role === 'admin' || existing.creatorId === user.id;
+  const canEdit = canEditTask(user, existing);
   if (!canEdit && Object.keys(input).some((key) => !OPEN_FIELDS.has(key))) {
-    throw new AppError(403, 'Only an admin or the task creator can edit this task', 'FORBIDDEN');
+    throw new AppError(403, 'Only an admin of this team or the task creator can edit this task', 'FORBIDDEN');
   }
 
   const data: Prisma.TaskUpdateInput = {
@@ -191,7 +198,13 @@ tasksRouter.patch('/:id', async (c) => {
   if (input.title !== undefined) data.title = input.title;
   if (input.priority !== undefined) data.priority = input.priority;
   if (input.category !== undefined) data.category = input.category;
-  if (input.team !== undefined && user.role === 'admin') data.team = input.team;
+  if (input.team !== undefined && isMainAdmin(user)) data.team = input.team;
+  const finalTeam = (data.team as typeof existing.team | undefined) ?? existing.team;
+  if (input.recurrence !== undefined) {
+    data.recurrence = finalTeam === 'finance' ? stringifyRecurrence(input.recurrence) : null;
+  } else if (finalTeam !== 'finance' && existing.recurrence) {
+    data.recurrence = null; // moved out of Finance: stop repeating
+  }
   if (input.effortPoints !== undefined && canManageTeam(user, existing.team)) {
     data.effortPoints = input.effortPoints;
   }

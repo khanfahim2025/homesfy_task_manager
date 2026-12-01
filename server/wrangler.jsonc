@@ -9,6 +9,11 @@
 	"observability": {
 		"enabled": true
 	},
+	// Daily at 00:00 India time (18:30 UTC): makes today's copies of recurring
+	// Finance Team tasks (src/services/recurringTasks.ts).
+	"triggers": {
+		"crons": ["30 18 * * *"]
+	},
 	// The React build is served as static assets; /api/* runs the Worker.
 	"assets": {
 		"directory": "../client/dist",

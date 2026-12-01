@@ -11,6 +11,7 @@ import { projectsRouter } from './routes/projects';
 import { tasksRouter } from './routes/tasks';
 import { attachmentFilesRouter } from './routes/attachments';
 import { connectLive, pushTasksVersion } from './live';
+import { runRecurringTasks } from './services/recurringTasks';
 import type { AppEnv, AuthedEnv } from './types';
 
 export { LiveUpdates } from './live';
@@ -73,4 +74,10 @@ app.onError((err, c) => {
   return c.json({ error: 'Internal server error' }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  /** Cloudflare cron (wrangler.jsonc → triggers): makes today's copies of recurring tasks. */
+  async scheduled(_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
+    ctx.waitUntil(runRecurringTasks(env).then(() => undefined));
+  },
+} satisfies ExportedHandler<AppEnv['Bindings']>;

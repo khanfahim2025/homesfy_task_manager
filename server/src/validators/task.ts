@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { recurrenceSchema } from '../lib/recurrence';
 
 export const TASK_STATUSES = ['new', 'assigned', 'accepted', 'in_progress', 'done', 'closed'] as const;
 export const TASK_PRIORITIES = ['low', 'medium', 'high'] as const;
 export const TASK_CATEGORIES = ['general', 'mis', 'website_development', 'creative', 'content_creation'] as const;
-export const TEAMS = ['tech', 'digital', 'creative'] as const;
+export const TEAMS = ['tech', 'digital', 'creative', 'finance'] as const;
 
 const status = z.enum(TASK_STATUSES);
 const priority = z.enum(TASK_PRIORITIES);
@@ -41,6 +42,8 @@ export const createTaskSchema = z.object({
   gtmBody: optionalText,
   contentText: optionalText,
   contentUrls: optionalText,
+  /** Finance Team only; null stops repeating. */
+  recurrence: recurrenceSchema.nullable().optional(),
 });
 
 export const updateTaskSchema = createTaskSchema.partial();

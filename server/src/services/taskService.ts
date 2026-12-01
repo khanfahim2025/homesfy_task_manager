@@ -1,3 +1,4 @@
+import { parseRecurrence } from '../lib/recurrence';
 import type { Prisma, PrismaClient, User } from '../generated/prisma/client';
 import { AppError } from '../lib/errors';
 import { domainToProjectName, normalizeDomain } from '../lib/domain';
@@ -23,9 +24,10 @@ export const taskInclude = {
 type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 
 export function serializeTask<T extends TaskWithRelations>(task: T) {
-  const { assignees, observers, participants, ...rest } = task;
+  const { assignees, observers, participants, recurrence, ...rest } = task;
   return {
     ...rest,
+    recurrence: parseRecurrence(recurrence),
     assignees: assignees.map((row) => row.users),
     observers: observers.map((row) => row.users),
     participants: participants.map((row) => row.users),

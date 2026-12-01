@@ -54,7 +54,7 @@ export async function awardTaskCompletionPoints(db: PrismaClient, taskId: string
 export async function getLeaderboard(db: PrismaClient, user: User, team?: Team) {
   const where: Prisma.task_score_eventsWhereInput = {};
   if (user.role === 'member') where.user_id = user.id;
-  else if (user.role === 'manager') where.users = { team: user.team };
+  else if (user.role === 'manager' || user.role === 'admin') where.users = { team: user.team };
   else if (team) where.users = { team };
 
   const grouped = await db.task_score_events.groupBy({

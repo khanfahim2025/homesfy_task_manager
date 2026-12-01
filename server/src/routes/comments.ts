@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { AppError } from '../lib/errors';
+import { isMainAdmin, isTeamAdmin } from '../lib/taskAccess';
 import { deleteObject } from '../lib/s3';
 import { verifiedUploads } from './attachments';
 import { handleMentions, touchTask } from '../services/taskService';
@@ -47,7 +48,10 @@ commentsRouter.delete('/:commentId', async (c) => {
     where: { id: c.req.param('commentId'), taskId },
     include: { attachments: { select: { fileUrl: true } } },
   });
-  if (comment.authorId !== c.var.user.id && c.var.user.role !== 'admin') {
+  const task = await c.var.db.task.findUniqueOrThrow({ where: { id: taskId }, select: { team: true } });
+  const user = c.var.user;
+  const isAdminOfTask = isMainAdmin(user) || (isTeamAdmin(user) && task.team === user.team);
+  if (comment.authorId !== user.id && !isAdminOfTask) {
     throw new AppError(403, 'You can only delete your own comments', 'FORBIDDEN');
   }
   // The comment's attachment rows cascade; remove their files from S3 too.

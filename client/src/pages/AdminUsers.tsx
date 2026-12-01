@@ -1,95 +1,94 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircleIcon,
+  EllipsisHorizontalIcon,
   KeyIcon,
   LinkIcon,
   MagnifyingGlassIcon,
+  PencilSquareIcon,
   PlusIcon,
-  ShieldCheckIcon,
   UserGroupIcon,
-  UserPlusIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { api, ApiError } from '../api/client';
 import type { Role, Team, User } from '../types';
 import { CopyButton } from '../components/CopyButton';
+import { UserMultiSelect } from '../components/UserMultiSelect';
 import { getAvatarColor, getInitials, TEAM_DESCRIPTIONS, TEAM_LABELS, TEAM_ORDER } from '../lib/format';
+import { isMainAdmin, ROLE_LABELS } from '../lib/roles';
+import { useAuth } from '../context/AuthContext';
 
-type FilterTab = 'all' | 'active' | 'inactive';
+type StatusFilter = 'active' | 'inactive' | 'all';
 
-function RoleBadge({ role }: { role: Role }) {
-  const isAdmin = role === 'admin';
-  const isManager = role === 'manager';
+const TEAM_DOT: Record<Team, string> = {
+  tech: 'bg-[#2fc6f6]',
+  digital: 'bg-violet-500',
+  creative: 'bg-pink-500',
+  finance: 'bg-amber-500',
+};
+
+const ROLE_ORDER: Record<Role, number> = { super_admin: 0, admin: 1, manager: 2, member: 3 };
+
+/** Small dropdown for the less common actions, closed by clicking elsewhere or Escape. */
+function RowMenu({ children }: { children: (close: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
-        isAdmin
-          ? 'bg-[#2fc6f6]/10 text-[#137fa8] ring-1 ring-[#2fc6f6]/15'
-          : isManager
-            ? 'bg-[#121826]/5 text-[#121826] ring-1 ring-slate-200/80 dark:bg-white/10 dark:text-slate-100 dark:ring-white/20'
-          : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200/80'
-      }`}
-    >
-      {(isAdmin || isManager) && <ShieldCheckIcon className="h-3 w-3" />}
-      {role}
-    </span>
-  );
-}
-
-function StatusBadge({ active }: { active: boolean }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-        active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
-      }`}
-    >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-500' : 'bg-slate-400'}`}
-      />
-      {active ? 'Active' : 'Inactive'}
-    </span>
-  );
-}
-
-function TeamBadge({ team }: { team: Team }) {
-  return (
-    <span className="inline-flex items-center rounded-full bg-[#2fc6f6]/10 px-2.5 py-0.5 text-xs font-semibold text-[#137fa8] ring-1 ring-[#2fc6f6]/15">
-      {TEAM_LABELS[team]}
-    </span>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  tone = 'default',
-}: {
-  label: string;
-  value: number;
-  icon: typeof UserGroupIcon;
-  tone?: 'default' | 'cyan' | 'green' | 'indigo';
-}) {
-  const tones = {
-    default: 'bg-slate-50 text-slate-600',
-    cyan: 'bg-[#2fc6f6]/10 text-[#1a8fb8]',
-    green: 'bg-emerald-50 text-emerald-600',
-    indigo: 'bg-[#121826]/5 text-[#121826] dark:bg-white/10 dark:text-slate-100',
-  };
-
-  return (
-    <div className="admin-stat-card">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-400">{label}</p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{value}</p>
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+        onClick={() => setOpen((o) => !o)}
+        aria-label="More actions"
+        aria-expanded={open}
+      >
+        <EllipsisHorizontalIcon className="h-5 w-5" />
+      </button>
+      {open && (
+        <div className="card absolute right-0 top-full z-30 mt-1 w-56 p-1.5 text-sm shadow-xl">
+          {children(() => setOpen(false))}
         </div>
-        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tones[tone]}`}>
-          <Icon className="h-5 w-5" />
-        </div>
-      </div>
+      )}
     </div>
+  );
+}
+
+function MenuItem({
+  onClick,
+  disabled,
+  danger,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+        danger ? 'text-red-600 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-100'
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -143,14 +142,16 @@ function AddUserModal({
   onCreated: (inviteUrl: string) => void;
 }) {
   const qc = useQueryClient();
+  const { user: me } = useAuth();
+  const main = isMainAdmin(me);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<Role>('member');
-  const [team, setTeam] = useState<Team>('tech');
+  const [team, setTeam] = useState<Team>(me?.team ?? 'tech');
   const [formError, setFormError] = useState<string | null>(null);
 
   const createMutation = useMutation({
-    mutationFn: () => api.createUser({ name, email, role, team }),
+    mutationFn: () => api.createUser({ name, email, role, team: main ? team : (me?.team ?? team) }),
     onSuccess: (data) => {
       setName('');
       setEmail('');
@@ -230,8 +231,8 @@ function AddUserModal({
 
           <div>
             <label className="label">Role</label>
-            <div className="grid grid-cols-3 gap-2">
-              {(['member', 'manager', 'admin'] as const).map((option) => (
+            <div className={`grid gap-2 ${main ? 'grid-cols-2' : 'grid-cols-3'}`}>
+              {(main ? (['member', 'manager', 'admin', 'super_admin'] as const) : (['member', 'manager', 'admin'] as const)).map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -242,22 +243,25 @@ function AddUserModal({
                       : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  <p className="text-sm font-semibold capitalize text-slate-800">{option}</p>
+                  <p className="text-sm font-semibold text-slate-800">{ROLE_LABELS[option]}</p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {option === 'admin'
-                      ? 'Full access'
-                      : option === 'manager'
-                        ? 'Manage team'
-                        : 'Work on tasks'}
+                    {option === 'super_admin'
+                      ? 'All teams and people'
+                      : option === 'admin'
+                        ? 'Runs their team'
+                        : option === 'manager'
+                          ? 'Points & team tasks'
+                          : 'Work on tasks'}
                   </p>
                 </button>
               ))}
             </div>
           </div>
 
+          {main ? (
           <div>
             <label className="label">Team</label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {TEAM_ORDER.map((option) => (
                 <button
                   key={option}
@@ -277,6 +281,11 @@ function AddUserModal({
               ))}
             </div>
           </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              They'll join <span className="font-semibold">{me?.team ? TEAM_LABELS[me.team] : 'your team'}</span>.
+            </p>
+          )}
 
           <div className="flex gap-2 pt-1">
             <button type="button" className="btn-secondary flex-1" onClick={onClose}>
@@ -294,261 +303,290 @@ function AddUserModal({
 
 function UserRow({
   user,
+  allUsers,
   onUpdated,
 }: {
   user: User;
+  allUsers: User[];
   onUpdated: () => void;
 }) {
-  const [linkUrl, setLinkUrl] = useState<string | null>(null);
-  const [linkType, setLinkType] = useState<'invite' | 'login' | null>(null);
+  const qc = useQueryClient();
+  const { user: me } = useAuth();
+  const main = isMainAdmin(me);
+  // Team admins can't change main admins.
+  const locked = !main && user.role === 'super_admin';
+  const [link, setLink] = useState<{ url: string; type: 'invite' | 'login' } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editingObservers, setEditingObservers] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const active = user.isActive !== false;
+  const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : 'Something went wrong');
 
   const updateMutation = useMutation({
     mutationFn: (input: { role?: Role; team?: Team; isActive?: boolean }) => api.updateUser(user.id, input),
-    onSuccess: onUpdated,
+    onSuccess: () => {
+      setError(null);
+      onUpdated();
+    },
+    onError: fail,
   });
-
+  const observersMutation = useMutation({
+    mutationFn: (ids: string[]) => api.updateUser(user.id, { defaultObserverIds: ids }),
+    onSuccess: () => {
+      onUpdated();
+      void qc.invalidateQueries({ queryKey: ['users'] });
+    },
+    onError: fail,
+  });
   const inviteMutation = useMutation({
     mutationFn: () => api.createInviteLink(user.id),
-    onSuccess: (data) => {
-      setLinkUrl(data.url);
-      setLinkType('invite');
-      setError(null);
-    },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Failed'),
+    onSuccess: (data) => setLink({ url: data.url, type: 'invite' }),
+    onError: fail,
   });
-
   const loginMutation = useMutation({
     mutationFn: () => api.createLoginLink(user.id),
-    onSuccess: (data) => {
-      setLinkUrl(data.url);
-      setLinkType('login');
-      setError(null);
-    },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Failed'),
+    onSuccess: (data) => setLink({ url: data.url, type: 'login' }),
+    onError: fail,
   });
-
-  const [signedOut, setSignedOut] = useState(false);
   const signOutMutation = useMutation({
     mutationFn: () => api.signOutUser(user.id),
-    onSuccess: () => {
-      setSignedOut(true);
-      setError(null);
-    },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Failed'),
+    onSuccess: () => setSignedOut(true),
+    onError: fail,
   });
 
-  const signOutEverywhere = () => {
-    if (!window.confirm(`Sign ${user.name} out on every device? They will need to log in again.`)) return;
-    signOutMutation.mutate();
-  };
-
-  const toggleActive = () => {
-    const next = !active;
-    if (!next && !window.confirm(`Deactivate ${user.name}? They will not be able to sign in.`)) {
-      return;
-    }
-    updateMutation.mutate({ isActive: next });
-  };
-
-  const changeTeam = (team: Team) => {
-    updateMutation.mutate({ team });
-  };
+  const observerNames = (user.defaultObserverIds ?? [])
+    .map((id) => allUsers.find((u) => u.id === id)?.name.split(' ')[0])
+    .filter(Boolean)
+    .join(', ');
 
   return (
-    <>
-      <tr className="admin-user-row">
-        <td className="px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div className={`avatar h-10 w-10 text-xs ${getAvatarColor(user.name)}`}>
-              {getInitials(user.name)}
+    <li className={`admin-user-row px-4 py-3 sm:px-5 ${active ? '' : 'opacity-60'}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
+          <div className={`avatar h-9 w-9 text-[11px] ${getAvatarColor(user.name)}`}>{getInitials(user.name)}</div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="truncate font-semibold text-slate-900">{user.name}</span>
+              {!active && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
+                  Inactive
+                </span>
+              )}
             </div>
-            <div className="min-w-0">
-              <div className="truncate font-semibold text-slate-900">{user.name}</div>
-              <div className="truncate text-sm text-slate-500">{user.email}</div>
-            </div>
+            <div className="truncate text-xs text-slate-500">{user.email}</div>
           </div>
-        </td>
-        <td className="px-5 py-4">
-          <RoleBadge role={user.role} />
-        </td>
-        <td className="px-5 py-4">
-          <TeamBadge team={user.team} />
-        </td>
-        <td className="px-5 py-4">
-          <StatusBadge active={active} />
-        </td>
-        <td className="px-5 py-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              className="admin-action-btn"
-              disabled={inviteMutation.isPending || !active}
-              onClick={() => inviteMutation.mutate()}
-              title="Generate set-password link"
-            >
-              <KeyIcon className="h-3.5 w-3.5" />
-              Set-password
-            </button>
-            <button
-              type="button"
-              className="admin-action-btn"
-              disabled={loginMutation.isPending || !active}
-              onClick={() => loginMutation.mutate()}
-              title="Generate magic login link"
-            >
-              <LinkIcon className="h-3.5 w-3.5" />
-              Login link
-            </button>
-            <select
-              className="admin-action-btn cursor-pointer"
-              value={user.role}
-              disabled={updateMutation.isPending}
-              onChange={(e) => updateMutation.mutate({ role: e.target.value as Role })}
-              title="Change role"
-            >
-              <option value="member">Member</option>
-              <option value="manager">Manager</option>
-              <option value="admin">Admin</option>
-            </select>
-            <select
-              className="admin-action-btn cursor-pointer"
-              value={user.team}
-              disabled={updateMutation.isPending}
-              onChange={(e) => changeTeam(e.target.value as Team)}
-              title="Change team"
-            >
-              {TEAM_ORDER.map((team) => (
-                <option key={team} value={team}>
-                  {TEAM_LABELS[team]}
-                </option>
-              ))}
-            </select>
-            {active && (
-              <button
-                type="button"
-                className="admin-action-btn"
-                disabled={signOutMutation.isPending || signedOut}
-                onClick={signOutEverywhere}
-                title="End all of this user's sessions"
-              >
-                {signedOut ? 'Signed out' : 'Sign out everywhere'}
-              </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            className="admin-action-btn cursor-pointer"
+            value={user.role}
+            disabled={updateMutation.isPending || locked || user.id === me?.id}
+            onChange={(e) => updateMutation.mutate({ role: e.target.value as Role })}
+            title="Role"
+            aria-label={`Role for ${user.name}`}
+          >
+            {(main || locked) && <option value="super_admin">{ROLE_LABELS.super_admin}</option>}
+            <option value="admin">{ROLE_LABELS.admin}</option>
+            <option value="manager">{ROLE_LABELS.manager}</option>
+            <option value="member">{ROLE_LABELS.member}</option>
+          </select>
+          {!locked && (
+          <RowMenu>
+            {(close) => (
+              <>
+                <MenuItem
+                  disabled={!active || inviteMutation.isPending}
+                  onClick={() => {
+                    close();
+                    inviteMutation.mutate();
+                  }}
+                >
+                  <KeyIcon className="h-4 w-4 text-slate-400" />
+                  Set-password link
+                </MenuItem>
+                <MenuItem
+                  disabled={!active || loginMutation.isPending}
+                  onClick={() => {
+                    close();
+                    loginMutation.mutate();
+                  }}
+                >
+                  <LinkIcon className="h-4 w-4 text-slate-400" />
+                  Login link
+                </MenuItem>
+                {main && (
+                <>
+                <div className="my-1 border-t border-slate-100" />
+                <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Move to team
+                </p>
+                {TEAM_ORDER.map((team) => (
+                  <MenuItem
+                    key={team}
+                    disabled={team === user.team || updateMutation.isPending}
+                    onClick={() => {
+                      close();
+                      updateMutation.mutate({ team });
+                    }}
+                  >
+                    <span className={`h-2 w-2 rounded-full ${TEAM_DOT[team]}`} />
+                    {TEAM_LABELS[team]}
+                    {team === user.team && <CheckCircleIcon className="ml-auto h-4 w-4 text-slate-400" />}
+                  </MenuItem>
+                ))}
+                </>
+                )}
+                <div className="my-1 border-t border-slate-100" />
+                {active && (
+                  <MenuItem
+                    disabled={signOutMutation.isPending || signedOut}
+                    onClick={() => {
+                      close();
+                      if (window.confirm(`Sign ${user.name} out on every device? They will need to log in again.`)) {
+                        signOutMutation.mutate();
+                      }
+                    }}
+                  >
+                    {signedOut ? 'Signed out everywhere' : 'Sign out everywhere'}
+                  </MenuItem>
+                )}
+                <MenuItem
+                  danger={active}
+                  disabled={updateMutation.isPending}
+                  onClick={() => {
+                    close();
+                    if (active && !window.confirm(`Deactivate ${user.name}? They will not be able to sign in.`)) return;
+                    updateMutation.mutate({ isActive: !active });
+                  }}
+                >
+                  {active ? 'Deactivate' : 'Activate'}
+                </MenuItem>
+              </>
             )}
-            <button
-              type="button"
-              className={`admin-action-btn ${active ? 'text-red-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700' : ''}`}
-              disabled={updateMutation.isPending}
-              onClick={toggleActive}
-            >
-              {active ? 'Deactivate' : 'Activate'}
-            </button>
-          </div>
-          {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
-        </td>
-      </tr>
-      {linkUrl && (
-        <tr className="bg-[#2fc6f6]/[0.03]">
-          <td colSpan={5} className="border-t border-[#2fc6f6]/10 px-5 py-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#1a8fb8]">
-                {linkType === 'invite' ? 'Set-password link' : 'Magic login link'}
-              </span>
-              <code className="min-w-0 flex-1 truncate rounded-lg bg-white px-3 py-1.5 text-xs text-slate-700 ring-1 ring-slate-200/80">
-                {linkUrl}
-              </code>
-              <CopyButton text={linkUrl} label="Copy" />
+          </RowMenu>
+          )}
+        </div>
+      </div>
+
+      {user.team === 'finance' && (
+        <div className="mt-2 pl-12 text-xs text-slate-500">
+          {editingObservers ? (
+            <div className="max-w-md">
+              <UserMultiSelect
+                label="Default observers"
+                hint={`Added when ${user.name.split(' ')[0]} is the assignee of a new Finance task`}
+                users={allUsers.filter((u) => u.id !== user.id && u.isActive !== false)}
+                value={user.defaultObserverIds ?? []}
+                onChange={(ids) => observersMutation.mutate(ids)}
+              />
               <button
                 type="button"
-                className="text-xs font-medium text-slate-500 hover:text-slate-700"
-                onClick={() => {
-                  setLinkUrl(null);
-                  setLinkType(null);
-                }}
+                className="mt-1.5 text-xs font-semibold text-[#1595c0] hover:underline"
+                onClick={() => setEditingObservers(false)}
               >
-                Dismiss
+                Done
               </button>
             </div>
-          </td>
-        </tr>
+          ) : (
+            <button
+              type="button"
+              className="group inline-flex items-center gap-1.5 hover:text-slate-700"
+              onClick={() => setEditingObservers(true)}
+            >
+              <span className="font-medium text-slate-400">Default observers:</span>
+              <span>{observerNames || 'None'}</span>
+              <PencilSquareIcon className="h-3.5 w-3.5 opacity-0 transition group-hover:opacity-100" />
+            </button>
+          )}
+        </div>
       )}
-    </>
+
+      {link && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 pl-12">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#1a8fb8]">
+            {link.type === 'invite' ? 'Set-password link' : 'Login link'}
+          </span>
+          <code className="min-w-0 max-w-md flex-1 truncate rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-700 ring-1 ring-slate-200/80">
+            {link.url}
+          </code>
+          <CopyButton text={link.url} label="Copy" />
+          <button type="button" className="text-xs text-slate-400 hover:text-slate-600" onClick={() => setLink(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {error && <p className="mt-1.5 pl-12 text-xs text-red-600">{error}</p>}
+    </li>
   );
 }
 
 export function AdminUsers() {
   const qc = useQueryClient();
+  const { user: me } = useAuth();
+  const main = isMainAdmin(me);
   const [showModal, setShowModal] = useState(false);
   const [newInviteUrl, setNewInviteUrl] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<FilterTab>('all');
+  const [teamFilter, setTeamFilter] = useState<Team | ''>('');
+  const [status, setStatus] = useState<StatusFilter>('active');
 
   const { data: users = [], isLoading } = useQuery({
     queryKey: ['admin-users'],
     queryFn: api.listUsers,
   });
 
-  const stats = useMemo(() => {
-    const active = users.filter((u) => u.isActive !== false).length;
-    const admins = users.filter((u) => u.role === 'admin').length;
-    const managers = users.filter((u) => u.role === 'manager').length;
-    const tech = users.filter((u) => u.team === 'tech').length;
-    const digital = users.filter((u) => u.team === 'digital').length;
-    const creative = users.filter((u) => u.team === 'creative').length;
-    return {
-      total: users.length,
-      active,
-      inactive: users.length - active,
-      admins,
-      members: users.length - admins,
-      managers,
-      tech,
-      digital,
-      creative,
-    };
-  }, [users]);
+  const activeCount = users.filter((u) => u.isActive !== false).length;
+  const inactiveCount = users.length - activeCount;
 
-  const filteredUsers = useMemo(() => {
+  const teamStats = useMemo(
+    () =>
+      TEAM_ORDER.map((team) => {
+        const members = users.filter((u) => u.team === team && u.isActive !== false);
+        return {
+          team,
+          count: members.length,
+          leads: members.filter((u) => u.role !== 'member').length,
+        };
+      }),
+    [users]
+  );
+
+  const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return users.filter((user) => {
-      if (filter === 'active' && user.isActive === false) return false;
-      if (filter === 'inactive' && user.isActive !== false) return false;
-      if (!q) return true;
-      return (
-        user.name.toLowerCase().includes(q) ||
-        user.email.toLowerCase().includes(q) ||
-        user.role.toLowerCase().includes(q) ||
-        TEAM_LABELS[user.team].toLowerCase().includes(q)
-      );
-    });
-  }, [users, search, filter]);
+    return users
+      .filter((u) => {
+        if (status === 'active' && u.isActive === false) return false;
+        if (status === 'inactive' && u.isActive !== false) return false;
+        if (teamFilter && u.team !== teamFilter) return false;
+        if (!q) return true;
+        return u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+      })
+      .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || a.name.localeCompare(b.name));
+  }, [users, search, teamFilter, status]);
 
-  const filterTabs: { id: FilterTab; label: string; count: number }[] = [
-    { id: 'all', label: 'All', count: users.length },
-    { id: 'active', label: 'Active', count: stats.active },
-    { id: 'inactive', label: 'Inactive', count: stats.inactive },
-  ];
+  const sections = TEAM_ORDER.filter((t) => !teamFilter || t === teamFilter)
+    .map((team) => ({ team, people: visible.filter((u) => u.team === team) }))
+    .filter((s) => s.people.length > 0);
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ['admin-users'] });
 
   return (
     <div className="page-shell overflow-y-auto">
-      <div className="mx-auto max-w-6xl">
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div className="mx-auto max-w-5xl">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#2fc6f6]">
-              Owner dashboard
-            </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              Team & staff
-            </h1>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-500">
-              Create accounts for your team, generate set-password and magic login links, and manage
-              roles from one place.
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Team & staff</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {main
+                ? `${activeCount} active people across ${TEAM_ORDER.length} teams`
+                : `${me?.team ? TEAM_LABELS[me.team] : 'Your team'} · ${activeCount} active people`}
+              {inactiveCount > 0 ? ` · ${inactiveCount} inactive` : ''}
             </p>
           </div>
           <button
             type="button"
-            className="btn-primary inline-flex shrink-0 items-center gap-2 shadow-md shadow-[#2fc6f6]/20"
+            className="btn-primary inline-flex shrink-0 items-center gap-2"
             onClick={() => setShowModal(true)}
           >
             <PlusIcon className="h-4 w-4" />
@@ -556,23 +594,43 @@ export function AdminUsers() {
           </button>
         </div>
 
-        <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          <StatCard label="Total team" value={stats.total} icon={UserGroupIcon} tone="cyan" />
-          <StatCard label="Active" value={stats.active} icon={CheckCircleIcon} tone="green" />
-          <StatCard label="Tech Team" value={stats.tech} icon={ShieldCheckIcon} tone="indigo" />
-          <StatCard label="Digital Team" value={stats.digital} icon={UserPlusIcon} />
-          <StatCard label="Creative Team" value={stats.creative} icon={UserPlusIcon} />
+        {/* Team cards double as the team filter (main admins see every team). */}
+        {main && (
+        <div className="mb-5 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {teamStats.map(({ team, count, leads }) => {
+            const selected = teamFilter === team;
+            return (
+              <button
+                key={team}
+                type="button"
+                onClick={() => setTeamFilter(selected ? '' : team)}
+                className={`card p-3.5 text-left transition hover:border-[#2fc6f6]/40 ${
+                  selected ? 'border-[#2fc6f6] ring-2 ring-[#2fc6f6]/20' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className={`h-2.5 w-2.5 rounded-full ${TEAM_DOT[team]}`} />
+                  <span className="text-sm font-semibold text-slate-800">{TEAM_LABELS[team]}</span>
+                </div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-bold tabular-nums text-slate-900">{count}</span>
+                  <span className="text-xs text-slate-400">
+                    {count === 1 ? 'person' : 'people'}
+                    {leads > 0 ? ` · ${leads} lead${leads === 1 ? '' : 's'}` : ''}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] text-slate-400">{TEAM_DESCRIPTIONS[team]}</p>
+              </button>
+            );
+          })}
         </div>
-
-        {newInviteUrl && (
-          <LinkBanner
-            title="New team member created"
-            url={newInviteUrl}
-            onDismiss={() => setNewInviteUrl(null)}
-          />
         )}
 
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {newInviteUrl && (
+          <LinkBanner title="New team member created" url={newInviteUrl} onDismiss={() => setNewInviteUrl(null)} />
+        )}
+
+        <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative min-w-0 flex-1 sm:max-w-xs">
             <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -583,87 +641,78 @@ export function AdminUsers() {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="flex flex-wrap gap-1 rounded-xl bg-white/70 p-1 ring-1 ring-slate-200/80">
-            {filterTabs.map((tab) => (
+          <div className="flex items-center gap-2">
+            {teamFilter && (
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
-                  filter === tab.id
-                    ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100"
+                onClick={() => setTeamFilter('')}
               >
-                {tab.label}
-                <span className="ml-1.5 tabular-nums text-slate-400">{tab.count}</span>
+                <XMarkIcon className="h-3.5 w-3.5" />
+                {TEAM_LABELS[teamFilter]}
               </button>
-            ))}
+            )}
+            <div className="flex gap-1 rounded-xl bg-white/70 p-1 ring-1 ring-slate-200/80">
+              {(
+                [
+                  ['active', 'Active', activeCount],
+                  ['inactive', 'Inactive', inactiveCount],
+                  ['all', 'All', users.length],
+                ] as const
+              ).map(([id, label, n]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setStatus(id)}
+                  className={`rounded-lg px-3 py-1 text-sm font-medium transition ${
+                    status === id
+                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {label}
+                  <span className="ml-1.5 tabular-nums text-slate-400">{n}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="card overflow-hidden">
-          {isLoading ? (
-            <div className="flex items-center justify-center gap-3 p-12 text-sm text-slate-500">
-              <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#2fc6f6] border-t-transparent" />
-              Loading team…
-            </div>
-          ) : filteredUsers.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100">
-                <UserGroupIcon className="h-7 w-7 text-slate-400" />
-              </div>
-              <p className="mt-4 text-base font-semibold text-slate-800">
-                {search || filter !== 'all' ? 'No matching team members' : 'No team members yet'}
-              </p>
-              <p className="mt-1 max-w-sm text-sm text-slate-500">
-                {search || filter !== 'all'
-                  ? 'Try a different search or filter.'
-                  : 'Add your first staff account to get started.'}
-              </p>
-              {!search && filter === 'all' && (
-                <button
-                  type="button"
-                  className="btn-primary mt-5 inline-flex items-center gap-2"
-                  onClick={() => setShowModal(true)}
-                >
-                  <PlusIcon className="h-4 w-4" />
-                  Add user
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">
-                    <th className="px-5 py-3.5">User</th>
-                    <th className="px-5 py-3.5">Role</th>
-                    <th className="px-5 py-3.5">Team</th>
-                    <th className="px-5 py-3.5">Status</th>
-                    <th className="px-5 py-3.5">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredUsers.map((user) => (
-                    <UserRow
-                      key={user.id}
-                      user={user}
-                      onUpdated={() => qc.invalidateQueries({ queryKey: ['admin-users'] })}
-                    />
+        {isLoading ? (
+          <div className="card flex items-center justify-center gap-3 p-12 text-sm text-slate-500">
+            <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#2fc6f6] border-t-transparent" />
+            Loading team…
+          </div>
+        ) : sections.length === 0 ? (
+          <div className="card flex flex-col items-center justify-center px-6 py-14 text-center">
+            <UserGroupIcon className="h-10 w-10 text-slate-300" />
+            <p className="mt-3 text-base font-semibold text-slate-800">No matching people</p>
+            <p className="mt-1 text-sm text-slate-500">Try a different search, team or status.</p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {sections.map(({ team, people }) => (
+              <section key={team} className="card overflow-visible">
+                <header className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5 sm:px-5">
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2.5 w-2.5 rounded-full ${TEAM_DOT[team]}`} />
+                    <h2 className="text-sm font-semibold text-slate-900">{TEAM_LABELS[team]}</h2>
+                    <span className="text-xs tabular-nums text-slate-400">{people.length}</span>
+                  </div>
+                  <span className="hidden text-xs text-slate-400 sm:inline">{TEAM_DESCRIPTIONS[team]}</span>
+                </header>
+                <ul className="divide-y divide-slate-100">
+                  {people.map((user) => (
+                    <UserRow key={user.id} user={user} allUsers={users} onUpdated={refresh} />
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
       </div>
 
-      <AddUserModal
-        open={showModal}
-        onClose={() => setShowModal(false)}
-        onCreated={setNewInviteUrl}
-      />
+      <AddUserModal open={showModal} onClose={() => setShowModal(false)} onCreated={setNewInviteUrl} />
     </div>
   );
 }

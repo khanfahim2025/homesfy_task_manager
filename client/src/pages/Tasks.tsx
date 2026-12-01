@@ -31,9 +31,12 @@ import {
   TEAM_BADGE_STYLES,
   TEAM_ORDER,
   formatDueDateTime,
-  type KanbanColumnId,
   getAvatarColor,
   getInitials,
+  FINANCE_COLUMN_COLORS,
+  FINANCE_COLUMN_LABELS,
+  FINANCE_COLUMN_ORDER,
+  getFinanceColumn,
   getKanbanColumn,
   isOverdue,
 } from '../lib/format';
@@ -42,6 +45,7 @@ import { DueDateEditor } from '../components/DueDateEditor';
 import { stripImageTokens } from '../lib/descriptionImages';
 import { DomainLink } from '../components/DomainLink';
 import { useAuth } from '../context/AuthContext';
+import { isMainAdmin } from '../lib/roles';
 
 type ViewMode = 'board' | 'list';
 type DueFilter = '' | 'overdue' | 'today' | 'week' | 'none';
@@ -200,11 +204,11 @@ function TaskCard({ task }: { task: Task }) {
   );
 }
 
-function KanbanColumn({ columnId, tasks }: { columnId: KanbanColumnId; tasks: Task[] }) {
+function KanbanColumn({ label, colorClass, tasks }: { label: string; colorClass: string; tasks: Task[] }) {
   return (
     <div className="kanban-column">
-      <div className={`kanban-column-header ${KANBAN_COLUMN_COLORS[columnId]}`}>
-        <span>{KANBAN_COLUMN_LABELS[columnId]}</span>
+      <div className={`kanban-column-header ${colorClass}`}>
+        <span>{label}</span>
         <span className="rounded-md bg-white/25 px-1.5 py-0.5 text-[11px] font-bold">
           {tasks.length}
         </span>
@@ -395,17 +399,28 @@ export function Tasks() {
     return true;
   });
 
-  const grouped = KANBAN_COLUMN_ORDER.map((columnId) => ({
-    columnId,
-    tasks: filteredTasks
-      .filter((t) => getKanbanColumn(t) === columnId)
-      .sort((a, b) => {
-        if (columnId !== 'due') return 0;
-        if (!a.dueDate) return 1;
-        if (!b.dueDate) return -1;
-        return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-      }),
-  }));
+  const byDueDate = (a: Task, b: Task) => {
+    if (!a.dueDate) return 1;
+    if (!b.dueDate) return -1;
+    return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+  };
+  // Finance Team works by due date, so its board is bucketed by due date instead of status.
+  const financeView = team === 'finance' || (!team && user?.team === 'finance');
+  const grouped: { id: string; label: string; colorClass: string; tasks: Task[] }[] = financeView
+    ? FINANCE_COLUMN_ORDER.map((columnId) => ({
+        id: columnId,
+        label: FINANCE_COLUMN_LABELS[columnId],
+        colorClass: FINANCE_COLUMN_COLORS[columnId],
+        tasks: filteredTasks.filter((t) => getFinanceColumn(t) === columnId).sort(byDueDate),
+      }))
+    : KANBAN_COLUMN_ORDER.map((columnId) => ({
+        id: columnId,
+        label: KANBAN_COLUMN_LABELS[columnId],
+        colorClass: KANBAN_COLUMN_COLORS[columnId],
+        tasks: filteredTasks
+          .filter((t) => getKanbanColumn(t) === columnId)
+          .sort((a, b) => (columnId === 'due' ? byDueDate(a, b) : 0)),
+      }));
 
   const totalCount = filteredTasks.length;
   const allCount = tasks.length;
@@ -415,6 +430,7 @@ export function Tasks() {
   const techCount = filteredTasks.filter((t) => t.team === 'tech').length;
   const digitalCount = filteredTasks.filter((t) => t.team === 'digital').length;
   const creativeCount = filteredTasks.filter((t) => t.team === 'creative').length;
+  const financeCount = filteredTasks.filter((t) => t.team === 'finance').length;
   const assignedToMeCount = filteredTasks.filter(
     (t) => t.assigneeId === user?.id || t.assignees?.some((u) => u.id === user?.id)
   ).length;
@@ -437,15 +453,21 @@ export function Tasks() {
                   <h1 className="text-lg font-bold tracking-tight text-slate-950">Tickets</h1>
                   <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-500">
                     <UsersIcon className="h-3.5 w-3.5" />
-                    {user?.role === 'admin' ? 'All teams' : 'My tasks'}
+                    {isMainAdmin(user)
+                      ? 'All teams'
+                      : user?.role === 'admin' && user.team
+                        ? TEAM_LABELS[user.team]
+                        : 'My tasks'}
                   </span>
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <span className="font-semibold text-slate-700">{totalCount} visible</span>
-                  {user?.role === 'admin' && (
+                  {isMainAdmin(user) && (
                     <>
                       <span className="text-slate-300">•</span>
-                      <span>Tech {techCount} · Digital {digitalCount} · Creative {creativeCount}</span>
+                      <span>
+                        Tech {techCount} · Digital {digitalCount} · Creative {creativeCount} · Finance {financeCount}
+                      </span>
                     </>
                   )}
                 </div>
@@ -547,7 +569,7 @@ export function Tasks() {
         <div className="workspace-toolbar-compact mb-3 shrink-0">
           <div>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            {user?.role === 'admin' && (
+            {isMainAdmin(user) && (
               <FilterSelect
                 label="Team"
                 value={team}
@@ -598,7 +620,7 @@ export function Tasks() {
               ))}
             </FilterSelect>
             <FilterSelect
-              label="Owner"
+              label={financeView ? 'Assignee' : 'Owner'}
               value={assignee}
               onChange={(value) => setParam('assignee', value)}
             >
@@ -677,7 +699,7 @@ export function Tasks() {
           </div>
           <div className="board-scroll">
             {grouped.map((group) => (
-              <KanbanColumn key={group.columnId} columnId={group.columnId} tasks={group.tasks} />
+              <KanbanColumn key={group.id} label={group.label} colorClass={group.colorClass} tasks={group.tasks} />
             ))}
           </div>
         </div>

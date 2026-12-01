@@ -1,5 +1,11 @@
-export type Role = 'admin' | 'manager' | 'member';
-export type Team = 'tech' | 'digital' | 'creative';
+export type Role = 'super_admin' | 'admin' | 'manager' | 'member';
+export type Team = 'tech' | 'digital' | 'creative' | 'finance';
+
+/** Finance Team repeat rule. days: 0 = Sunday … 6 = Saturday. */
+export type Recurrence =
+  | { freq: 'daily' }
+  | { freq: 'weekly'; days: number[] }
+  | { freq: 'monthly'; day: number };
 export type TaskStatus = 'new' | 'assigned' | 'accepted' | 'in_progress' | 'done' | 'closed';
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskCategory = 'general' | 'mis' | 'website_development' | 'creative' | 'content_creation';
@@ -14,6 +20,8 @@ export interface User {
   avatarUrl?: string | null;
   isActive?: boolean;
   createdAt?: string;
+  /** Finance Team: observers added by default when this person is the assignee. */
+  defaultObserverIds?: string[];
 }
 
 export interface UserRef {
@@ -78,6 +86,9 @@ export interface Task {
   gtmBody: string | null;
   contentText: string | null;
   contentUrls: string | null;
+  recurrence?: Recurrence | null;
+  /** Set on copies made by a repeat rule. */
+  recurrenceParentId?: string | null;
   createdAt: string;
   updatedAt: string;
   project?: Project | null;
@@ -115,6 +126,7 @@ export interface TaskInput {
   gtmBody?: string;
   contentText?: string;
   contentUrls?: string;
+  recurrence?: Recurrence | null;
 }
 
 export interface AppConfig {

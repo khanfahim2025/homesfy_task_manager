@@ -10,7 +10,15 @@ import {
 } from '@heroicons/react/24/outline';
 import { api, ApiError } from '../api/client';
 import type { TaskStatus } from '../types';
-import { CATEGORY_LABELS, STATUS_LABELS, STATUS_ORDER, TEAM_LABELS, formatDateTime } from '../lib/format';
+import {
+  CATEGORY_LABELS,
+  STATUS_LABELS,
+  STATUS_ORDER,
+  TEAM_LABELS,
+  formatDateTime,
+  TEAM_BADGE_STYLES,
+  describeRecurrence,
+} from '../lib/format';
 import { PriorityBadge, StatusBadge } from '../components/Badges';
 import { AttachmentThumbnailGrid } from '../components/AttachmentThumbnailGrid';
 import { AttachmentUploadZone } from '../components/AttachmentPicker';
@@ -33,6 +41,7 @@ import {
   isMediaFile,
 } from '../components/CommentMedia';
 import { Linkify } from '../components/Linkify';
+import { canEditTask } from '../lib/roles';
 
 function statusButtonClass(status: TaskStatus, isActive: boolean, centered = false): string {
   const base = `w-full rounded-lg px-3 py-2 text-xs font-semibold uppercase tracking-wide transition ${
@@ -176,7 +185,7 @@ export function TaskDetail() {
   if (!task) return <div className="page-shell overflow-y-auto text-slate-500">Task not found.</div>;
 
   // The admin and the task's creator can edit and delete it.
-  const canEdit = user?.role === 'admin' || user?.id === task.creatorId;
+  const canEdit = canEditTask(user, task);
   // Images shown inside the details aren't repeated in the Attachments list.
   const inlineImages = ownImageUrls(task.description);
   const fileAttachments = (task.attachments ?? []).filter((a) => !inlineImages.has(a.fileUrl));
@@ -198,13 +207,28 @@ export function TaskDetail() {
                 <div className="mt-2 flex items-center gap-2">
                   <StatusBadge status={task.status} />
                   <PriorityBadge priority={task.priority} />
-                  <span className="rounded-md bg-[#2fc6f6]/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#137fa8]">
+                  <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${TEAM_BADGE_STYLES[task.team] ?? TEAM_BADGE_STYLES.tech}`}>
                     {TEAM_LABELS[task.team]}
                   </span>
                   <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     {CATEGORY_LABELS[task.category]}
                   </span>
                 </div>
+                {(task.recurrence || task.recurrenceParentId) && (
+                  <p className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                    <ArrowPathIcon className="h-3.5 w-3.5" />
+                    {task.recurrence ? (
+                      describeRecurrence(task.recurrence)
+                    ) : (
+                      <>
+                        Repeating task copy ·{' '}
+                        <Link to={`/tasks/${task.recurrenceParentId}`} className="underline">
+                          open original
+                        </Link>
+                      </>
+                    )}
+                  </p>
+                )}
               </div>
               {canEdit && (
                 <div className="flex shrink-0 items-center gap-2">
