@@ -27,6 +27,7 @@ import { awardTaskCompletionPoints, getLeaderboard } from '../services/scoreServ
 import { createTaskSchema, statusSchema, taskQuerySchema, updateTaskSchema } from '../validators/task';
 import { commentsRouter } from './comments';
 import { taskAttachmentsRouter } from './attachments';
+import { findAllInBatches } from '../lib/batches';
 import type { AuthedEnv } from '../types';
 
 export const tasksRouter = new Hono<AuthedEnv>();
@@ -84,8 +85,12 @@ tasksRouter.get('/version', async (c) => c.json({ version: await readTasksVersio
 
 tasksRouter.get('/', async (c) => {
   const query = taskQuerySchema.parse(c.req.query());
-  const tasks = await c.var.db.task.findMany({
-    where: buildTaskListWhere(c.var.user, query),
+  const where = buildTaskListWhere(c.var.user, query);
+  // In batches: one query over ~100 tasks exceeds D1's parameter limit (see lib/batches).
+  const tasks = await findAllInBatches(({ skip, take }) => c.var.db.task.findMany({
+    where,
+    skip,
+    take,
     include: {
       ...taskInclude,
       // Latest comment only, so the bell can say who commented or tagged you.
@@ -95,8 +100,8 @@ tasksRouter.get('/', async (c) => {
         select: { body: true, authorId: true, author: { select: { name: true } } },
       },
     },
-    orderBy: { createdAt: 'desc' },
-  });
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  }));
   return c.json({
     tasks: tasks.map(({ comments, ...task }) => ({
       ...serializeTask(task),

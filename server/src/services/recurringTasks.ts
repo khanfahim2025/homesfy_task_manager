@@ -1,3 +1,4 @@
+import { findAllInBatches } from '../lib/batches';
 import { getDb } from '../lib/db';
 import { indiaDay, matchesDay, parseRecurrence, sevenPmIndia } from '../lib/recurrence';
 import { pushTasksVersion } from '../live';
@@ -16,7 +17,11 @@ export async function runRecurringTasks(env: Bindings, now: Date = new Date()): 
   // Copies start the day after the original was created.
   const startOfTodayIndia = new Date(`${today.iso}T00:00:00+05:30`);
 
-  const series = await db.task.findMany({
+  // In batches: more than ~100 rows with includes exceeds D1's parameter limit.
+  const series = await findAllInBatches(({ skip, take }) => db.task.findMany({
+    skip,
+    take,
+    orderBy: { id: 'asc' },
     where: {
       recurrence: { not: null },
       createdAt: { lt: startOfTodayIndia },
@@ -28,7 +33,7 @@ export async function runRecurringTasks(env: Bindings, now: Date = new Date()): 
       participants: { select: { user_id: true } },
       creator: true,
     },
-  });
+  }));
 
   let created = 0;
   for (const original of series) {

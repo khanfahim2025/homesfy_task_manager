@@ -370,7 +370,7 @@ export function Tasks() {
     setSearchParams(next, { replace: true });
   };
 
-  const { data: tasks = [], isLoading } = useQuery({
+  const { data: tasks = [], isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['tasks', { q, status, team }],
     queryFn: () =>
       api.listTasks({
@@ -662,6 +662,15 @@ export function Tasks() {
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#2fc6f6] border-t-transparent" />
             Loading tasks…
           </div>
+        </div>
+      ) : isError && tasks.length === 0 ? (
+        <div className="card flex flex-1 flex-col items-center justify-center p-12 text-center">
+          <ExclamationTriangleIcon className="mb-3 h-12 w-12 text-red-400" />
+          <h2 className="text-base font-semibold text-slate-800">Couldn't load tickets</h2>
+          <p className="mt-1 text-sm text-slate-500">Something went wrong on our side. Your tickets are safe; try again in a moment.</p>
+          <button type="button" className="btn-secondary mt-5" onClick={() => refetch()} disabled={isFetching}>
+            {isFetching ? 'Retrying…' : 'Try again'}
+          </button>
         </div>
       ) : filteredTasks.length === 0 && !hasFilters ? (
         <div className="glass-panel flex flex-1 flex-col items-center justify-center p-12 text-center">

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { normalizeDomain } from '../lib/domain';
 import { requireAdmin } from '../middleware/auth';
 import { createProjectSchema, updateProjectSchema } from '../validators/project';
+import { findAllInBatches } from '../lib/batches';
 import type { AuthedEnv } from '../types';
 
 export const projectsRouter = new Hono<AuthedEnv>();
@@ -12,7 +13,9 @@ const include = {
 } as const;
 
 projectsRouter.get('/', async (c) => {
-  const projects = await c.var.db.project.findMany({ orderBy: { createdAt: 'desc' }, include });
+  const projects = await findAllInBatches(({ skip, take }) =>
+    c.var.db.project.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], include, skip, take }),
+  );
   return c.json({ projects });
 });
 
