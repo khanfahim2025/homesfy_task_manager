@@ -18,20 +18,45 @@ export const taskInclude = {
   assignees: { include: { users: userMemberSelect } },
   observers: { include: { users: userMemberSelect } },
   participants: { include: { users: userMemberSelect } },
-  _count: { select: { comments: true, attachments: true } },
+  // No `_count` here: Prisma turns it into a GROUP BY over the whole comments and
+  // attachments tables on every read. countsFor() counts just the tasks returned.
 } satisfies Prisma.TaskInclude;
 
 type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
+type TaskCounts = { comments: number; attachments: number };
 
-export function serializeTask<T extends TaskWithRelations>(task: T) {
+/**
+ * Comment and attachment counts for the given tasks, read through the task_id
+ * indexes. Pass at most ~90 ids per call (D1 allows 100 bound parameters).
+ */
+export async function countsFor(db: PrismaClient, taskIds: string[]): Promise<Map<string, TaskCounts>> {
+  const counts = new Map<string, TaskCounts>(taskIds.map((id) => [id, { comments: 0, attachments: 0 }]));
+  if (taskIds.length === 0) return counts;
+  const [comments, attachments] = await Promise.all([
+    db.comment.groupBy({ by: ['taskId'], where: { taskId: { in: taskIds } }, _count: { _all: true } }),
+    db.attachment.groupBy({ by: ['taskId'], where: { taskId: { in: taskIds } }, _count: { _all: true } }),
+  ]);
+  for (const row of comments) counts.get(row.taskId)!.comments = row._count._all;
+  for (const row of attachments) counts.get(row.taskId)!.attachments = row._count._all;
+  return counts;
+}
+
+export function serializeTask<T extends TaskWithRelations>(task: T, counts: TaskCounts) {
   const { assignees, observers, participants, recurrence, ...rest } = task;
   return {
     ...rest,
+    _count: counts,
     recurrence: parseRecurrence(recurrence),
     assignees: assignees.map((row) => row.users),
     observers: observers.map((row) => row.users),
     participants: participants.map((row) => row.users),
   };
+}
+
+/** serializeTask for one task, with its counts. */
+export async function serializeOne<T extends TaskWithRelations>(db: PrismaClient, task: T) {
+  const counts = await countsFor(db, [task.id]);
+  return serializeTask(task, counts.get(task.id)!);
 }
 
 interface MemberInput {

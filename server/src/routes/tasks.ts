@@ -22,12 +22,14 @@ import {
   resolveProjectId,
   serializeTask,
   taskInclude,
+  countsFor,
+  serializeOne,
 } from '../services/taskService';
 import { awardTaskCompletionPoints, getLeaderboard } from '../services/scoreService';
 import { createTaskSchema, statusSchema, taskQuerySchema, updateTaskSchema } from '../validators/task';
 import { commentsRouter } from './comments';
 import { taskAttachmentsRouter } from './attachments';
-import { findAllInBatches } from '../lib/batches';
+import { loadInChunks } from '../lib/batches';
 import type { AuthedEnv } from '../types';
 
 export const tasksRouter = new Hono<AuthedEnv>();
@@ -86,28 +88,37 @@ tasksRouter.get('/version', async (c) => c.json({ version: await readTasksVersio
 tasksRouter.get('/', async (c) => {
   const query = taskQuerySchema.parse(c.req.query());
   const where = buildTaskListWhere(c.var.user, query);
-  // In batches: one query over ~100 tasks exceeds D1's parameter limit (see lib/batches).
-  const tasks = await findAllInBatches(({ skip, take }) => c.var.db.task.findMany({
+  const { db } = c.var;
+  // One pass over the tasks table for the ids, in board order; then the rows with
+  // their relations by primary key, in chunks that stay under D1's 100-parameter
+  // limit (see lib/batches).
+  const ids = (await db.task.findMany({
     where,
-    skip,
-    take,
-    include: {
-      ...taskInclude,
-      // Latest comment only, so the bell can say who commented or tagged you.
-      comments: {
-        take: 1,
-        orderBy: { createdAt: 'desc' },
-        select: { body: true, authorId: true, author: { select: { name: true } } },
-      },
-    },
+    select: { id: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-  }));
-  return c.json({
-    tasks: tasks.map(({ comments, ...task }) => ({
-      ...serializeTask(task),
+  })).map((t) => t.id);
+  const tasks = await loadInChunks(ids, async (chunk) => {
+    const [rows, counts] = await Promise.all([
+      db.task.findMany({
+        where: { id: { in: chunk } },
+        include: {
+          ...taskInclude,
+          // Latest comment only, so the bell can say who commented or tagged you.
+          comments: {
+            take: 1,
+            orderBy: { createdAt: 'desc' },
+            select: { body: true, authorId: true, author: { select: { name: true } } },
+          },
+        },
+      }),
+      countsFor(db, chunk),
+    ]);
+    return rows.map(({ comments, ...task }) => ({
+      ...serializeTask(task, counts.get(task.id)!),
       lastComment: comments[0] ?? null,
-    })),
+    }));
   });
+  return c.json({ tasks });
 });
 
 tasksRouter.post('/', async (c) => {
@@ -146,7 +157,7 @@ tasksRouter.post('/', async (c) => {
     await awardTaskCompletionPoints(db, task.id);
   }
   c.executionCtx.waitUntil(notifyAssignees(db, c.env, task, resolveAssigneeIds(input) ?? [], user));
-  return c.json({ task: serializeTask(task) }, 201);
+  return c.json({ task: await serializeOne(db, task) }, 201);
 });
 
 /** Every /:id route (including /:id itself) requires access to that task. */
@@ -177,7 +188,7 @@ tasksRouter.get('/:id', async (c) => {
       },
     },
   });
-  return c.json({ task: serializeTask(task) });
+  return c.json({ task: await serializeOne(c.var.db, task) });
 });
 
 /** Anyone on a task may change these; everything else needs a main admin, the team admin, or the creator. */
@@ -241,7 +252,7 @@ tasksRouter.patch('/:id', async (c) => {
   const before = new Set(existing.assignees.map((a) => a.user_id));
   const added = (resolveAssigneeIds(input) ?? []).filter((uid) => !before.has(uid));
   c.executionCtx.waitUntil(notifyAssignees(db, c.env, task, added, user));
-  return c.json({ task: serializeTask(task) });
+  return c.json({ task: await serializeOne(db, task) });
 });
 
 tasksRouter.patch('/:id/status', async (c) => {
@@ -261,7 +272,7 @@ tasksRouter.patch('/:id/status', async (c) => {
   if (task.status === 'done' || task.status === 'closed') {
     await awardTaskCompletionPoints(db, task.id);
   }
-  return c.json({ task: serializeTask(task) });
+  return c.json({ task: await serializeOne(db, task) });
 });
 
 tasksRouter.delete('/:id', async (c) => {

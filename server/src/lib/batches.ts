@@ -20,3 +20,23 @@ export async function findAllInBatches<T>(
     if (page.length < pageSize) return rows;
   }
 }
+
+/**
+ * Loads rows for a list of ids (already in the order wanted) in chunks small
+ * enough for D1, and returns them in that same order. Use it after one cheap
+ * `select: { id: true }` query instead of paging with skip/take, which re-scans
+ * and re-sorts the table for every page.
+ */
+export async function loadInChunks<T extends { id: string }>(
+  ids: string[],
+  load: (chunk: string[]) => Promise<T[]>,
+  chunkSize = D1_SAFE_PAGE_SIZE,
+): Promise<T[]> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += chunkSize) chunks.push(ids.slice(i, i + chunkSize));
+  const byId = new Map<string, T>();
+  for (const chunk of chunks) {
+    for (const row of await load(chunk)) byId.set(row.id, row);
+  }
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}

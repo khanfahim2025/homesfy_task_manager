@@ -17,7 +17,7 @@ import {
   UserCircleIcon,
   UsersIcon,
 } from '@heroicons/react/24/outline';
-import { api } from '../api/client';
+import { ALL_TASKS_KEY, api } from '../api/client';
 import type { Task, TaskCategory, TaskPriority, TaskStatus, Team } from '../types';
 import {
   CATEGORY_LABELS,
@@ -371,7 +371,8 @@ export function Tasks() {
   };
 
   const { data: tasks = [], isLoading, isError, isFetching, refetch } = useQuery({
-    queryKey: ['tasks', { q, status, team }],
+    // Unfiltered: share the notification bell's request instead of making a second one.
+    queryKey: q || status || team ? ['tasks', { q, status, team }] : ALL_TASKS_KEY,
     queryFn: () =>
       api.listTasks({
         ...(q ? { q } : {}),

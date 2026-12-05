@@ -82,6 +82,12 @@ async function uploadFilesToS3(taskId: string, files: File[]) {
   return meta.map((m, i) => ({ storedName: uploads[i].storedName, name: m.name, type: m.type }));
 }
 
+/**
+ * React Query key for the full, unfiltered task list. The notification bell and the
+ * unfiltered board both use it, so they share one /api/tasks request.
+ */
+export const ALL_TASKS_KEY = ['tasks', 'all'] as const;
+
 export const api = {
   // auth
   getConfig: () => request<AppConfig>('/auth/config'),

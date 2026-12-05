@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Task } from '../types';
-import { api } from '../api/client';
+import { ALL_TASKS_KEY, api } from '../api/client';
 import { useLiveTaskVersion } from './useLiveTaskVersion';
 import {
   buildSnapshotMap,
@@ -75,7 +75,7 @@ export function useTaskNotifications(userId: string | undefined): void {
   }, [userId]);
 
   const { data: tasks, isSuccess } = useQuery({
-    queryKey: ['tasks', 'notifications'],
+    queryKey: ALL_TASKS_KEY,
     queryFn: () => api.listTasks(),
     enabled: Boolean(userId),
   });
@@ -99,10 +99,11 @@ export function useTaskNotifications(userId: string | undefined): void {
       if (
         event.type === 'updated' &&
         event.query.queryKey[0] === 'tasks' &&
-        event.query.queryKey[1] !== 'notifications'
+        event.query.queryKey[1] !== ALL_TASKS_KEY[1]
       ) {
+        // A filtered board list changed: refresh the full list too.
         // Reuse an in-flight refetch instead of cancelling and starting another.
-        void qc.invalidateQueries({ queryKey: ['tasks', 'notifications'] }, { cancelRefetch: false });
+        void qc.invalidateQueries({ queryKey: ALL_TASKS_KEY, exact: true }, { cancelRefetch: false });
       }
     });
     return unsub;
