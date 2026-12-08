@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { api } from '../api/client';
+import { clearTaskCaches } from '../lib/taskSync';
 import type { User } from '../types';
 
 interface AuthState {
@@ -37,11 +38,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshUser().finally(() => setLoading(false));
   }, [refreshUser]);
 
+  // Saved task lists belong to whoever is signed in: drop anyone else's (a shared
+  // computer), and all of them once nobody is signed in.
+  useEffect(() => {
+    if (loading) return;
+    clearTaskCaches(user?.id);
+  }, [user?.id, loading]);
+
   const login = useCallback(async (email: string, password: string) => {
     setUser(await api.login(email, password));
   }, []);
 
   const logout = useCallback(async () => {
+    clearTaskCaches();
     await api.logout();
     setUser(null);
   }, []);

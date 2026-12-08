@@ -21,10 +21,15 @@ export interface Bindings {
 
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+
+  /** Local measuring only ('1' adds X-D1-* headers, see lib/d1Stats). Never set in production. */
+  DEBUG_D1_STATS?: string;
 }
 
 export interface Variables {
   db: PrismaClient;
+  /** The D1 binding for hand-written SQL (counted when DEBUG_D1_STATS is on). */
+  d1: D1Database;
   user?: User;
 }
 

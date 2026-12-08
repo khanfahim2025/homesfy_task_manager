@@ -2,6 +2,8 @@ import { createMiddleware } from 'hono/factory';
 import type { User } from '../generated/prisma/client';
 import { AppError } from '../lib/errors';
 import { getDb } from '../lib/db';
+import { countingD1, type D1Stats } from '../lib/d1Stats';
+import { withD1Retry } from '../lib/d1Retry';
 import { endSession, readSession } from '../lib/session';
 import type { AppEnv } from '../types';
 
@@ -19,14 +21,17 @@ export function forgetCachedUser(id: string): void {
 
 /** Attaches the Prisma client and the signed-in (active) user, if any. */
 export const loadUser = createMiddleware<AppEnv>(async (c, next) => {
-  const db = getDb(c.env.DB);
+  const stats: D1Stats | null = c.env.DEBUG_D1_STATS === '1' ? { queries: 0, rowsRead: 0, rowsWritten: 0 } : null;
+  const d1 = stats ? countingD1(c.env.DB, stats) : c.env.DB;
+  const db = getDb(d1);
+  c.set('d1', d1);
   c.set('db', db);
   const session = await readSession(c);
   const userId = session?.userId;
   if (session && userId) {
     let cached = userCache.get(userId);
     if (!cached || Date.now() - cached.at > USER_TTL_MS) {
-      const user = await db.user.findUnique({ where: { id: userId } });
+      const user = await withD1Retry(() => db.user.findUnique({ where: { id: userId } }));
       cached = user ? { user, at: Date.now() } : undefined;
       if (cached) userCache.set(userId, cached);
       else userCache.delete(userId);
@@ -39,6 +44,11 @@ export const loadUser = createMiddleware<AppEnv>(async (c, next) => {
     }
   }
   await next();
+  if (stats && c.req.header('Upgrade') !== 'websocket') {
+    c.header('X-D1-Queries', String(stats.queries));
+    c.header('X-D1-Rows-Read', String(stats.rowsRead));
+    c.header('X-D1-Rows-Written', String(stats.rowsWritten));
+  }
 });
 
 export const requireAuth = createMiddleware<AppEnv & { Variables: { user: User } }>(async (c, next) => {

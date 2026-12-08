@@ -83,10 +83,13 @@ async function uploadFilesToS3(taskId: string, files: File[]) {
 }
 
 /**
- * React Query key for the full, unfiltered task list. The notification bell and the
- * unfiltered board both use it, so they share one /api/tasks request.
+ * React Query key for the board's task list (see hooks/useTaskList). The
+ * notification bell and the board share it, so they share one sync.
  */
 export const ALL_TASKS_KEY = ['tasks', 'all'] as const;
+export function taskListKey(userId: string | undefined) {
+  return [...ALL_TASKS_KEY, userId ?? ''] as const;
+}
 
 export const api = {
   // auth
@@ -146,9 +149,22 @@ export const api = {
   // tasks
   getTasksVersion: () =>
     request<{ version: string }>('/tasks/version').then((r) => r.version),
-  listTasks: (params: Record<string, string> = {}) => {
-    const qs = new URLSearchParams(params).toString();
-    return request<{ tasks: Task[] }>(`/tasks${qs ? `?${qs}` : ''}`).then((r) => r.tasks);
+  /** Full board plus the cursor to pass to getTaskChanges. Use lib/taskSync rather than calling this directly. */
+  listTasksWithCursor: () => request<{ tasks: Task[]; cursor: number }>('/tasks'),
+  /** Only what changed since `since`; `reset` means load the full board instead. */
+  getTaskChanges: (since: number) =>
+    request<
+      | { reset?: false; cursor: number; tasks: Task[]; removed: string[] }
+      | { reset: true; cursor: number }
+    >(`/tasks/changes?since=${since}`),
+  /** Tasks closed long enough ago to have left the board, a page at a time. */
+  listArchivedTasks: (params: { q?: string; team?: string; before?: string; beforeId?: string } = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter((e): e is [string, string] => Boolean(e[1]))
+    ).toString();
+    return request<{ tasks: Task[]; next: { before: string; beforeId: string } | null }>(
+      `/tasks/archive${qs ? `?${qs}` : ''}`
+    );
   },
   getTaskLeaderboard: (params: Record<string, string> = {}) => {
     const qs = new URLSearchParams(params).toString();

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Task } from '../types';
 import { ALL_TASKS_KEY, api } from '../api/client';
 import { useLiveTaskVersion } from './useLiveTaskVersion';
+import { useTaskList } from './useTaskList';
 import {
   buildSnapshotMap,
   detectDueSoonTasks,
@@ -16,6 +17,10 @@ import { addNotifications, loadNotifications, type AppNotification } from '../li
 
 const POLL_MS = 8_000;
 const SAFETY_POLL_MS = 60_000;
+/** Spread syncs after a change over this long (visible tabs)… */
+const SYNC_DELAY_MS = 3_000;
+/** …and hidden tabs over [min, min + spread]. */
+const SYNC_DELAY_HIDDEN_MS = [3_000, 12_000] as const;
 const DUE_SOON_CHECK_MS = 30_000;
 // The last seen task state is kept per user, so changes made while the app was
 // closed still show up in the bell on the next visit (without a sound).
@@ -74,40 +79,35 @@ export function useTaskNotifications(userId: string | undefined): void {
     if (userId) loadNotifications(userId);
   }, [userId]);
 
-  const { data: tasks, isSuccess } = useQuery({
-    queryKey: ALL_TASKS_KEY,
-    queryFn: () => api.listTasks(),
-    enabled: Boolean(userId),
-  });
+  // Shown from this browser's saved copy, synced with changes only (lib/taskSync).
+  const { data: tasks, isSuccess, isFetchedAfterMount } = useTaskList();
+
+  // When something changes, every open browser hears about it at the same moment.
+  // Each waits a random moment before syncing so they don't all hit the server at
+  // once, and changes arriving meanwhile are picked up by that same sync. Hidden
+  // tabs wait longer (they still sync, so sounds keep working in the background).
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scheduleSync = useCallback(() => {
+    if (syncTimerRef.current) return;
+    const hidden = document.visibilityState !== 'visible';
+    const delay = hidden ? SYNC_DELAY_HIDDEN_MS[0] + Math.random() * SYNC_DELAY_HIDDEN_MS[1] : Math.random() * SYNC_DELAY_MS;
+    syncTimerRef.current = setTimeout(() => {
+      syncTimerRef.current = undefined;
+      // Reuse a sync already under way instead of cancelling it.
+      void qc.invalidateQueries({ queryKey: ALL_TASKS_KEY }, { cancelRefetch: false });
+    }, delay);
+  }, [qc]);
+  useEffect(() => () => clearTimeout(syncTimerRef.current), []);
 
   const lastVersionRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!version) return;
     const previous = lastVersionRef.current;
     lastVersionRef.current = version;
-    if (previous !== undefined && previous !== version) {
-      void qc.invalidateQueries({ queryKey: ['tasks'] });
-      void qc.invalidateQueries({ queryKey: ['task'] });
-    }
-  }, [version, qc]);
+    if (previous !== undefined && previous !== version) scheduleSync();
+  }, [version, scheduleSync]);
 
   tasksRef.current = tasks ?? [];
-
-  useEffect(() => {
-    if (!userId) return;
-    const unsub = qc.getQueryCache().subscribe((event) => {
-      if (
-        event.type === 'updated' &&
-        event.query.queryKey[0] === 'tasks' &&
-        event.query.queryKey[1] !== ALL_TASKS_KEY[1]
-      ) {
-        // A filtered board list changed: refresh the full list too.
-        // Reuse an in-flight refetch instead of cancelling and starting another.
-        void qc.invalidateQueries({ queryKey: ALL_TASKS_KEY, exact: true }, { cancelRefetch: false });
-      }
-    });
-    return unsub;
-  }, [qc, userId]);
 
   const notify = useCallback((added: NewNotification[], withSound: boolean) => {
     // Only events no tab has recorded yet are added, and only those ring.
@@ -146,7 +146,9 @@ export function useTaskNotifications(userId: string | undefined): void {
   }, [userId, checkDueSoon]);
 
   useEffect(() => {
-    if (!userId || !isSuccess || !tasks) return;
+    // Wait for the first sync: the saved copy shown before it may be out of date,
+    // and what changed while the app was closed is compared silently below.
+    if (!userId || !isSuccess || !tasks || !isFetchedAfterMount) return;
 
     checkDueSoon(tasks);
 
@@ -177,5 +179,5 @@ export function useTaskNotifications(userId: string | undefined): void {
       }
     }
     notify(added, !firstLoad);
-  }, [tasks, isSuccess, userId, checkDueSoon, notify]);
+  }, [tasks, isSuccess, isFetchedAfterMount, userId, checkDueSoon, notify]);
 }

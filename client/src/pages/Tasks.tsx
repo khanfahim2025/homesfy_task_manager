@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import {
   CalendarDaysIcon,
@@ -17,7 +17,9 @@ import {
   UserCircleIcon,
   UsersIcon,
 } from '@heroicons/react/24/outline';
-import { ALL_TASKS_KEY, api } from '../api/client';
+import { api } from '../api/client';
+import { useTaskList } from '../hooks/useTaskList';
+import { CLOSED_VISIBLE_DAYS } from '../lib/taskSync';
 import type { Task, TaskCategory, TaskPriority, TaskStatus, Team } from '../types';
 import {
   CATEGORY_LABELS,
@@ -48,6 +50,22 @@ import { useAuth } from '../context/AuthContext';
 import { isMainAdmin } from '../lib/roles';
 
 type ViewMode = 'board' | 'list';
+
+/** Same fields the server search used: title, project id, project name and code. */
+function matchesSearch(task: Task, search: string): boolean {
+  return [task.title, task.projectId, task.project?.name, task.project?.projectCode].some((value) =>
+    value?.toLowerCase().includes(search)
+  );
+}
+
+function useDebouncedValue<T>(value: T, ms: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(id);
+  }, [value, ms]);
+  return debounced;
+}
 type DueFilter = '' | 'overdue' | 'today' | 'week' | 'none';
 
 function isToday(value: string | null): boolean {
@@ -370,24 +388,39 @@ export function Tasks() {
     setSearchParams(next, { replace: true });
   };
 
-  const { data: tasks = [], isLoading, isError, isFetching, refetch } = useQuery({
-    // Unfiltered: share the notification bell's request instead of making a second one.
-    queryKey: q || status || team ? ['tasks', { q, status, team }] : ALL_TASKS_KEY,
-    queryFn: () =>
-      api.listTasks({
-        ...(q ? { q } : {}),
-        ...(status ? { status } : {}),
-        ...(team ? { team } : {}),
-      }),
+  // The board (open tasks + ones closed in the last CLOSED_VISIBLE_DAYS), shared
+  // with the notification bell and synced with changes only. Every filter,
+  // search included, runs here on that list: no extra requests per filter.
+  const { data: recentTasks = [], isLoading, isError, isFetching, refetch } = useTaskList();
+
+  // Older closed tasks are fetched only when asked for, a page at a time.
+  const [showArchive, setShowArchive] = useState(false);
+  const archiveQuery = useDebouncedValue(q, 300);
+  const archive = useInfiniteQuery({
+    queryKey: ['tasks-archive', { q: archiveQuery, team }],
+    queryFn: ({ pageParam }) =>
+      api.listArchivedTasks({ q: archiveQuery || undefined, team: team || undefined, ...(pageParam ?? {}) }),
+    initialPageParam: null as { before: string; beforeId: string } | null,
+    getNextPageParam: (last) => last.next,
+    enabled: showArchive,
+    staleTime: 5 * 60_000,
   });
+  const archivedTasks = showArchive ? (archive.data?.pages.flatMap((p) => p.tasks) ?? []) : [];
+  const recentIds = new Set(recentTasks.map((t) => t.id));
+  const tasks = [...recentTasks, ...archivedTasks.filter((t) => !recentIds.has(t.id))];
 
   const { data: users = [] } = useQuery({ queryKey: ['users'], queryFn: api.listAssignableUsers });
   const { data: leaderboard = [], isLoading: leaderboardLoading } = useQuery({
     queryKey: ['task-leaderboard', { team }],
     queryFn: () => api.getTaskLeaderboard(team ? { team } : {}),
+    // Points change only when tasks are completed.
+    staleTime: 5 * 60_000,
   });
 
+  const search = q.trim().toLowerCase();
   const filteredTasks = tasks.filter((task) => {
+    if (search && !matchesSearch(task, search)) return false;
+    if (status && task.status !== status) return false;
     if (priority && task.priority !== priority) return false;
     if (category && task.category !== category) return false;
     if (team && task.team !== team) return false;
@@ -657,6 +690,45 @@ export function Tasks() {
         </div>
       )}
 
+      {isError && recentTasks.length > 0 && (
+        <div className="mb-2 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <span>Couldn't refresh just now. Showing your saved tickets; retrying on its own.</span>
+          <button type="button" className="font-semibold hover:underline" onClick={() => refetch()} disabled={isFetching}>
+            {isFetching ? 'Retrying…' : 'Retry now'}
+          </button>
+        </div>
+      )}
+
+      {!isLoading && !(isError && recentTasks.length === 0) && (
+        <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
+          <span>
+            {showArchive
+              ? `Including older closed tickets${archive.isFetching ? ' (loading…)' : ` (${archivedTasks.length} loaded)`}`
+              : `Showing open tickets and ones closed in the last ${CLOSED_VISIBLE_DAYS} days`}
+          </span>
+          <span className="flex items-center gap-3">
+            {showArchive && archive.hasNextPage && (
+              <button
+                type="button"
+                className="font-semibold text-[#1595c0] hover:underline"
+                onClick={() => archive.fetchNextPage()}
+                disabled={archive.isFetchingNextPage}
+              >
+                {archive.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </button>
+            )}
+            {showArchive && archive.isError && <span className="text-red-500">Couldn't load older tickets.</span>}
+            <button
+              type="button"
+              className="font-semibold text-[#1595c0] hover:underline"
+              onClick={() => setShowArchive((on) => !on)}
+            >
+              {showArchive ? 'Hide older closed tickets' : 'Show older closed tickets'}
+            </button>
+          </span>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex items-center gap-3 text-sm text-slate-500">
@@ -690,9 +762,16 @@ export function Tasks() {
           <UserCircleIcon className="mb-3 h-12 w-12 text-slate-300" />
           <h2 className="text-base font-semibold text-slate-800">No tickets match these filters</h2>
           <p className="mt-1 text-sm text-slate-500">Adjust the filters or clear them to return to the full workspace.</p>
-          <button type="button" className="btn-secondary mt-5" onClick={clearFilters}>
-            Clear filters
-          </button>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {!showArchive && (
+              <button type="button" className="btn-secondary" onClick={() => setShowArchive(true)}>
+                Search older closed tickets too
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={clearFilters}>
+              Clear filters
+            </button>
+          </div>
         </div>
       ) : view === 'list' ? (
         <TaskTable tasks={filteredTasks} />

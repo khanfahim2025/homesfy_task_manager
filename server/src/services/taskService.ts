@@ -41,7 +41,10 @@ export async function countsFor(db: PrismaClient, taskIds: string[]): Promise<Ma
   return counts;
 }
 
-export function serializeTask<T extends TaskWithRelations>(task: T, counts: TaskCounts) {
+/** Works on a full task or a list row (which leaves out some long text, see TASK_LIST_OMIT). */
+export function serializeTask<
+  T extends Pick<TaskWithRelations, 'assignees' | 'observers' | 'participants' | 'recurrence'>,
+>(task: T, counts: TaskCounts) {
   const { assignees, observers, participants, recurrence, ...rest } = task;
   return {
     ...rest,

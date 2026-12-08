@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { Prisma, User } from '../generated/prisma/client';
+import type { Prisma, PrismaClient, User } from '../generated/prisma/client';
 import { parseLocationEmbed } from '../lib/locationEmbed';
 import { normalizeDomain } from '../lib/domain';
 import { readTasksVersion } from '../live';
@@ -29,7 +29,9 @@ import { awardTaskCompletionPoints, getLeaderboard } from '../services/scoreServ
 import { createTaskSchema, statusSchema, taskQuerySchema, updateTaskSchema } from '../validators/task';
 import { commentsRouter } from './comments';
 import { taskAttachmentsRouter } from './attachments';
-import { loadInChunks } from '../lib/batches';
+import { D1_SAFE_PAGE_SIZE, loadInChunks } from '../lib/batches';
+import { withD1Retry } from '../lib/d1Retry';
+import { TASK_LIST_OMIT, archivedTasksWhere, recentTasksWhere } from '../lib/taskWindow';
 import type { AuthedEnv } from '../types';
 
 export const tasksRouter = new Hono<AuthedEnv>();
@@ -73,9 +75,29 @@ const TEXT_FIELDS = [
   'contentUrls',
 ] as const;
 
+/**
+ * Points change only when tasks are completed, so each leaderboard is kept for
+ * a short while per Worker instance instead of being recounted on every board load.
+ * Keyed by what getLeaderboard scopes on, so nobody sees another scope's board.
+ */
+const LEADERBOARD_TTL_MS = 2 * 60_000;
+const leaderboardCache = new Map<string, { at: number; value: Awaited<ReturnType<typeof getLeaderboard>> }>();
+
 tasksRouter.get('/points/leaderboard', async (c) => {
   const { team } = taskQuerySchema.pick({ team: true }).parse(c.req.query());
-  return c.json({ leaderboard: await getLeaderboard(c.var.db, c.var.user, team) });
+  const { user } = c.var;
+  const scope =
+    user.role === 'member'
+      ? `member:${user.id}`
+      : user.role === 'manager' || user.role === 'admin'
+        ? `team:${user.team}`
+        : `all:${team ?? ''}`;
+  const cached = leaderboardCache.get(scope);
+  if (cached && Date.now() - cached.at < LEADERBOARD_TTL_MS) return c.json({ leaderboard: cached.value });
+  const value = await withD1Retry(() => getLeaderboard(c.var.db, user, team));
+  if (leaderboardCache.size > 200) leaderboardCache.clear();
+  leaderboardCache.set(scope, { at: Date.now(), value });
+  return c.json({ leaderboard: value });
 });
 
 /**
@@ -83,24 +105,21 @@ tasksRouter.get('/points/leaderboard', async (c) => {
  * One row kept current by triggers (migration 0003); the list itself is still
  * filtered per user, so this counter reveals nothing about other people's tasks.
  */
-tasksRouter.get('/version', async (c) => c.json({ version: await readTasksVersion(c.env.DB) }));
+tasksRouter.get('/version', async (c) =>
+  c.json({ version: await withD1Retry(() => readTasksVersion(c.var.d1)) })
+);
 
-tasksRouter.get('/', async (c) => {
-  const query = taskQuerySchema.parse(c.req.query());
-  const where = buildTaskListWhere(c.var.user, query);
-  const { db } = c.var;
-  // One pass over the tasks table for the ids, in board order; then the rows with
-  // their relations by primary key, in chunks that stay under D1's 100-parameter
-  // limit (see lib/batches).
-  const ids = (await db.task.findMany({
-    where,
-    select: { id: true },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-  })).map((t) => t.id);
-  const tasks = await loadInChunks(ids, async (chunk) => {
+/**
+ * The board's rows for these task ids (already in board order), with their
+ * relations, loaded by primary key in chunks that stay under D1's 100-parameter
+ * limit (see lib/batches). Long text the board never shows is left out.
+ */
+async function loadTaskList(db: PrismaClient, ids: string[]) {
+  return loadInChunks(ids, async (chunk) => {
     const [rows, counts] = await Promise.all([
       db.task.findMany({
         where: { id: { in: chunk } },
+        omit: TASK_LIST_OMIT,
         include: {
           ...taskInclude,
           // Latest comment only, so the bell can say who commented or tagged you.
@@ -118,7 +137,117 @@ tasksRouter.get('/', async (c) => {
       lastComment: comments[0] ?? null,
     }));
   });
-  return c.json({ tasks });
+}
+
+/** Ids of matching tasks in board order (newest first): one pass over the tasks table. */
+async function boardOrderIds(db: PrismaClient, where: Prisma.TaskWhereInput): Promise<string[]> {
+  const rows = await db.task.findMany({
+    where,
+    select: { id: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+  return rows.map((t) => t.id);
+}
+
+/**
+ * The full board: every visible task except ones closed more than
+ * CLOSED_VISIBLE_DAYS ago. `cursor` is the change counter at the time of
+ * reading; pass it to /tasks/changes to get only what changed after.
+ */
+tasksRouter.get('/', async (c) => {
+  const query = taskQuerySchema.parse(c.req.query());
+  const { db, d1, user } = c.var;
+  const result = await withD1Retry(async () => {
+    // Read the counter first: a change made while the list loads is then
+    // fetched again by the next /changes call instead of being missed.
+    const cursor = Number(await readTasksVersion(d1));
+    const ids = await boardOrderIds(db, { AND: [buildTaskListWhere(user, query), recentTasksWhere()] });
+    return { cursor, tasks: await loadTaskList(db, ids) };
+  });
+  return c.json(result);
+});
+
+/** More changes than this since a browser's last sync: it reloads the full board instead. */
+const MAX_CHANGES = 300;
+
+/**
+ * Only what changed since `since` (a cursor from / or an earlier /changes):
+ * `tasks` are changed tasks this person can see, `removed` are ids to drop
+ * (deleted, no longer visible, or closed long enough ago to leave the board).
+ * `reset: true` means load the full board instead.
+ */
+tasksRouter.get('/changes', async (c) => {
+  const since = Number(c.req.query('since'));
+  if (!Number.isSafeInteger(since) || since < 0) {
+    throw new AppError(400, 'since must be a cursor from the task list', 'BAD_CURSOR');
+  }
+  const { db, d1, user } = c.var;
+  const result = await withD1Retry(async () => {
+    const cursor = Number(await readTasksVersion(d1));
+    // Ahead of the server (e.g. a restored database): start over.
+    if (since > cursor) return { reset: true as const, cursor };
+    if (since === cursor) return { cursor, tasks: [], removed: [] };
+
+    const { results } = await d1
+      .prepare('SELECT "task_id", "deleted" FROM "task_changes" WHERE "seq" > ? ORDER BY "seq" LIMIT ?')
+      .bind(since, MAX_CHANGES + 1)
+      .all<{ task_id: string; deleted: number }>();
+    if (results.length > MAX_CHANGES) return { reset: true as const, cursor };
+
+    const removed = new Set(results.filter((r) => r.deleted).map((r) => r.task_id));
+    const changedIds = results.filter((r) => !r.deleted).map((r) => r.task_id);
+    const visibleIds = new Set<string>();
+    for (let i = 0; i < changedIds.length; i += D1_SAFE_PAGE_SIZE) {
+      const chunk = changedIds.slice(i, i + D1_SAFE_PAGE_SIZE);
+      const rows = await db.task.findMany({
+        where: { AND: [visibleWhere(user), recentTasksWhere(), { id: { in: chunk } }] },
+        select: { id: true },
+      });
+      for (const row of rows) visibleIds.add(row.id);
+    }
+    for (const id of changedIds) if (!visibleIds.has(id)) removed.add(id);
+    return { cursor, tasks: await loadTaskList(db, [...visibleIds]), removed: [...removed] };
+  });
+  return c.json(result);
+});
+
+const ARCHIVE_PAGE_SIZE = 50;
+
+/**
+ * Tasks closed more than CLOSED_VISIBLE_DAYS ago, newest closed first, a page
+ * at a time. Only loaded when someone asks for them. `q` searches them.
+ * Pass the last page's `next` back as `before` + `beforeId` for the next page.
+ */
+tasksRouter.get('/archive', async (c) => {
+  const query = taskQuerySchema.pick({ q: true, team: true }).parse(c.req.query());
+  const before = c.req.query('before');
+  const beforeId = c.req.query('beforeId');
+  const beforeDate = before ? new Date(before) : null;
+  if (beforeDate && (Number.isNaN(beforeDate.getTime()) || !beforeId)) {
+    throw new AppError(400, 'Invalid page cursor', 'BAD_CURSOR');
+  }
+  const { db, user } = c.var;
+  const result = await withD1Retry(async () => {
+    const filters: Prisma.TaskWhereInput[] = [buildTaskListWhere(user, query), archivedTasksWhere()];
+    if (beforeDate && beforeId) {
+      filters.push({ OR: [{ closedAt: { lt: beforeDate } }, { closedAt: beforeDate, id: { lt: beforeId } }] });
+    }
+    const page = await db.task.findMany({
+      where: { AND: filters },
+      select: { id: true, closedAt: true },
+      orderBy: [{ closedAt: 'desc' }, { id: 'desc' }],
+      take: ARCHIVE_PAGE_SIZE + 1,
+    });
+    const hasMore = page.length > ARCHIVE_PAGE_SIZE;
+    const shown = page.slice(0, ARCHIVE_PAGE_SIZE);
+    const last = shown[shown.length - 1];
+    const tasks = await loadTaskList(db, shown.map((t) => t.id));
+    return {
+      tasks,
+      next: hasMore && last?.closedAt ? { before: last.closedAt.toISOString(), beforeId: last.id } : null,
+    };
+  });
+  return c.json(result);
 });
 
 tasksRouter.post('/', async (c) => {
@@ -169,7 +298,7 @@ tasksRouter.route('/:id/comments', commentsRouter);
 tasksRouter.route('/:id/attachments', taskAttachmentsRouter);
 
 tasksRouter.get('/:id', async (c) => {
-  const task = await c.var.db.task.findUniqueOrThrow({
+  const task = await withD1Retry(() => c.var.db.task.findUniqueOrThrow({
     where: { id: c.req.param('id') },
     include: {
       ...taskInclude,
@@ -187,8 +316,8 @@ tasksRouter.get('/:id', async (c) => {
         orderBy: { createdAt: 'desc' },
       },
     },
-  });
-  return c.json({ task: await serializeOne(c.var.db, task) });
+  }));
+  return c.json({ task: await withD1Retry(() => serializeOne(c.var.db, task)) });
 });
 
 /** Anyone on a task may change these; everything else needs a main admin, the team admin, or the creator. */
