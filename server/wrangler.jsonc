@@ -70,6 +70,7 @@
 		"AWS_REGION": "ap-south-1",
 		"S3_BUCKET": "task-manager-homesfy",
 		"MAX_UPLOAD_MB": "100",
+		"MAX_VIDEO_UPLOAD_MB": "500",
 		"EMAIL_FROM": "Homesfy Task Manager <noreply@homeesfytestwebsite.com>"
 	}
 }

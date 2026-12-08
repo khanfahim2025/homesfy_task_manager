@@ -18,6 +18,7 @@ export interface Bindings {
   AWS_ACCESS_KEY_ID: string;
   AWS_SECRET_ACCESS_KEY: string;
   MAX_UPLOAD_MB?: string;
+  MAX_VIDEO_UPLOAD_MB?: string;
 
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;

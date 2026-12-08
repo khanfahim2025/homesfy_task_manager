@@ -38,9 +38,17 @@ taskAttachmentsRouter.get('/', async (c) => {
 taskAttachmentsRouter.post('/uploads', async (c) => {
   const { files } = requestUploadsSchema.parse(await c.req.json());
   const maxMb = Number(c.env.MAX_UPLOAD_MB ?? 100);
-  const tooBig = files.find((f) => f.size > maxMb * 1024 * 1024);
-  if (tooBig) {
-    throw new AppError(413, `"${tooBig.name}" is too large — maximum size is ${maxMb} MB per file`, 'FILE_TOO_LARGE');
+  const maxVideoMb = Number(c.env.MAX_VIDEO_UPLOAD_MB ?? 500);
+  for (const f of files) {
+    const isVideo = classifyAttachment(f.name, f.type) === 'video';
+    const limitMb = isVideo ? maxVideoMb : maxMb;
+    if (f.size > limitMb * 1024 * 1024) {
+      throw new AppError(
+        413,
+        `"${f.name}" is too large — maximum size is ${limitMb} MB per ${isVideo ? 'video' : 'file'}`,
+        'FILE_TOO_LARGE'
+      );
+    }
   }
 
   const folder = await attachmentFolder(c.var.db, c.req.param('id')!);
