@@ -24,25 +24,17 @@ export function isTeamAdmin(user: Pick<User, 'role'>): boolean {
   return user.role === 'admin';
 }
 
-/** Finance Team tasks are private to the Finance Team (main admins excepted). */
-export function teamPrivacyWhere(user: User): Prisma.TaskWhereInput {
-  return user.team === 'finance' ? {} : { team: { not: 'finance' } };
-}
-
 /**
  * Everything a user may see:
  * - main admin: every task;
  * - team admin: every task of their team, plus tasks they're on;
  * - everyone else: tasks they're on.
- * Other teams' private (Finance) tasks are hidden from all but main admins.
  */
 export function taskVisibilityWhere(user: User): Prisma.TaskWhereInput {
   if (isMainAdmin(user)) return {};
-  const privacy = teamPrivacyWhere(user);
-  const own = isTeamAdmin(user)
+  return isTeamAdmin(user)
     ? { OR: [{ team: user.team }, memberTaskVisibilityWhere(user)] }
     : memberTaskVisibilityWhere(user);
-  return { AND: [privacy, own] };
 }
 
 /** Can edit any field of a task: main admin, the task's team admin, or its creator. */

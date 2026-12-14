@@ -18,28 +18,15 @@ const select = {
   isActive: true,
   avatarUrl: true,
   createdAt: true,
-  defaultObserverIds: true,
 } as const;
-
-/** Stored as a JSON string; sent as an array. */
-function withObserverList<T extends { defaultObserverIds?: string | null }>(user: T) {
-  let ids: string[] = [];
-  try {
-    const parsed: unknown = JSON.parse(user.defaultObserverIds ?? '[]');
-    if (Array.isArray(parsed)) ids = parsed.filter((v): v is string => typeof v === 'string');
-  } catch {
-    /* treat as none */
-  }
-  return { ...user, defaultObserverIds: ids };
-}
 
 usersRouter.get('/assignable', async (c) => {
   const users = await c.var.db.user.findMany({
     where: { isActive: true },
-    select: { id: true, name: true, email: true, role: true, team: true, avatarUrl: true, defaultObserverIds: true },
+    select: { id: true, name: true, email: true, role: true, team: true, avatarUrl: true },
     orderBy: { name: 'asc' },
   });
-  return c.json({ users: users.map(withObserverList) });
+  return c.json({ users: users });
 });
 
 usersRouter.use('*', requireAdmin);
@@ -64,7 +51,7 @@ usersRouter.get('/', async (c) => {
     select,
     orderBy: { name: 'asc' },
   });
-  return c.json({ users: users.map(withObserverList) });
+  return c.json({ users: users });
 });
 
 async function inviteUser(c: Context<AuthedEnv>, user: { id: string; email: string; name: string }) {
@@ -103,7 +90,7 @@ usersRouter.post('/', async (c) => {
     select,
   });
   const inviteUrl = await inviteUser(c, user);
-  return c.json({ user: withObserverList(user), inviteUrl }, 201);
+  return c.json({ user: user, inviteUrl }, 201);
 });
 
 usersRouter.post('/:id/invite-link', async (c) => {
@@ -133,7 +120,7 @@ usersRouter.post('/:id/login-link', async (c) => {
 });
 
 usersRouter.patch('/:id', async (c) => {
-  const { defaultObserverIds, ...input } = updateUserSchema.parse(await c.req.json());
+  const input = updateUserSchema.parse(await c.req.json());
   await assertCanManage(c, c.req.param('id'));
   if (!isMainAdmin(c.var.user)) {
     if (input.team !== undefined && input.team !== c.var.user.team) {
@@ -143,13 +130,12 @@ usersRouter.patch('/:id', async (c) => {
   }
   const data = {
     ...input,
-    ...(defaultObserverIds !== undefined ? { defaultObserverIds: JSON.stringify([...new Set(defaultObserverIds)]) } : {}),
     // Deactivating also ends every session the user has open.
     ...(input.isActive === false ? { sessionVersion: { increment: 1 } } : {}),
   };
   const user = await c.var.db.user.update({ where: { id: c.req.param('id') }, data, select });
   forgetCachedUser(user.id);
-  return c.json({ user: withObserverList(user) });
+  return c.json({ user: user });
 });
 
 /** Signs the user out on every device (their existing cookies stop working). */

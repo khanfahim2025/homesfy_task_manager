@@ -13,6 +13,4 @@ export const updateUserSchema = z.object({
   role: z.enum(['super_admin', 'admin', 'manager', 'member']).optional(),
   team: z.enum(TEAMS).optional(),
   isActive: z.boolean().optional(),
-  /** Finance Team: observers added by default when this person is the assignee. */
-  defaultObserverIds: z.array(z.string()).max(20).optional(),
 });

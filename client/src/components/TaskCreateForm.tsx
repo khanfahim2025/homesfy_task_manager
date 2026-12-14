@@ -11,7 +11,7 @@ import {
 import { api, ApiError } from '../api/client';
 import { RichTextEditor } from './RichTextEditor';
 import { IMAGE_TOKEN_RE, OWN_FILE_PREFIX, resolveDescriptionImages } from '../lib/descriptionImages';
-import type { Recurrence, Task, TaskCategory, TaskInput, TaskPriority, TaskStatus, Team } from '../types';
+import type { Task, TaskCategory, TaskInput, TaskPriority, TaskStatus, Team } from '../types';
 import {
   CATEGORY_LABELS,
   isWebsiteCategory,
@@ -20,8 +20,6 @@ import {
   STATUS_ORDER,
   TEAM_LABELS,
   TEAM_DESCRIPTIONS,
-  WEEKDAY_SHORT,
-  tomorrowAtSevenPm,
   TEAM_ORDER,
 } from '../lib/format';
 import { UserMultiSelect } from './UserMultiSelect';
@@ -102,7 +100,6 @@ export function TaskCreateForm({
     gtmBody: initial?.gtmBody ?? '',
     contentText: initial?.contentText ?? '',
     contentUrls: initial?.contentUrls ?? '',
-    recurrence: initial?.recurrence ?? null,
   });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -149,53 +146,6 @@ export function TaskCreateForm({
   const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
-  // ── Finance Team defaults (new tasks only; other teams are unchanged) ──
-  const isFinance = selectedTeam === 'finance';
-  const [observersTouched, setObserversTouched] = useState(false);
-  useEffect(() => {
-    if (!isNew || !isFinance || !user) return;
-    setForm((f) => ({
-      ...f,
-      // Whoever prepares the task is the assignee by default…
-      assigneeIds: f.assigneeIds?.length ? f.assigneeIds : [user.id],
-      // …and it's due the next day at 7 PM.
-      dueDate: f.dueDate || tomorrowAtSevenPm(),
-    }));
-  }, [isNew, isFinance, user]);
-  // Observers follow the assignees' managers (set per person on the Team page) until edited by hand.
-  const assigneeKey = (form.assigneeIds ?? []).join(',');
-  useEffect(() => {
-    if (!isNew || !isFinance || observersTouched || users.length === 0) return;
-    const assignees = new Set(form.assigneeIds ?? []);
-    const defaults = new Set<string>();
-    for (const id of assignees) {
-      for (const observerId of users.find((u) => u.id === id)?.defaultObserverIds ?? []) {
-        if (!assignees.has(observerId)) defaults.add(observerId);
-      }
-    }
-    setForm((f) => ({ ...f, observerIds: [...defaults] }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNew, isFinance, observersTouched, users, assigneeKey]);
-
-  const setRepeat = (freq: '' | Recurrence['freq']) => {
-    const ref = form.dueDate ? new Date(form.dueDate) : new Date();
-    const rule: Recurrence | null =
-      freq === 'daily'
-        ? { freq: 'daily' }
-        : freq === 'weekly'
-          ? { freq: 'weekly', days: [ref.getDay()] }
-          : freq === 'monthly'
-            ? { freq: 'monthly', day: ref.getDate() }
-            : null;
-    set('recurrence', rule);
-  };
-  const toggleRepeatDay = (day: number) => {
-    const rule = form.recurrence;
-    if (rule?.freq !== 'weekly') return;
-    const days = rule.days.includes(day) ? rule.days.filter((d) => d !== day) : [...rule.days, day];
-    if (days.length > 0) set('recurrence', { freq: 'weekly', days: days.sort() });
-  };
-
   const setCategory = (category: TaskCategory) => {
     setForm((f) => {
       const next = { ...f, category };
@@ -221,8 +171,6 @@ export function TaskCreateForm({
         assigneeIds: form.assigneeIds ?? [],
         observerIds: form.observerIds ?? [],
         participantIds: form.participantIds ?? [],
-        // Repeating is Finance-only: other teams never send a rule.
-        recurrence: isFinance ? (form.recurrence ?? null) : undefined,
       };
 
       // Fields that don't apply to the task type: left out on create, cleared on edit.
@@ -551,63 +499,6 @@ export function TaskCreateForm({
               onChange={(iso) => set('dueDate', iso ?? '')}
             />
           </div>
-          {isFinance && (
-            <div>
-              <label className="label">Repeat</label>
-              <select
-                className="input"
-                value={form.recurrence?.freq ?? ''}
-                onChange={(e) => setRepeat(e.target.value as '' | Recurrence['freq'])}
-              >
-                <option value="">Does not repeat</option>
-                <option value="daily">Every day</option>
-                <option value="weekly">Every week, on chosen days</option>
-                <option value="monthly">Every month, on a date</option>
-              </select>
-              {form.recurrence?.freq === 'weekly' && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {WEEKDAY_SHORT.map((label, day) => {
-                    const on = form.recurrence?.freq === 'weekly' && form.recurrence.days.includes(day);
-                    return (
-                      <button
-                        key={label}
-                        type="button"
-                        onClick={() => toggleRepeatDay(day)}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                          on
-                            ? 'border-[#2fc6f6] bg-[#2fc6f6]/10 text-[#137fa8]'
-                            : 'border-slate-200 text-slate-500 hover:border-slate-300'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {form.recurrence?.freq === 'monthly' && (
-                <div className="mt-2 flex items-center gap-2 text-sm text-slate-600">
-                  <span>On day</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={31}
-                    className="input w-20"
-                    value={form.recurrence.day}
-                    onChange={(e) =>
-                      set('recurrence', { freq: 'monthly', day: Math.min(31, Math.max(1, Number(e.target.value) || 1)) })
-                    }
-                  />
-                  <span>of each month</span>
-                </div>
-              )}
-              {form.recurrence && (
-                <p className="mt-1 text-[11px] text-slate-400">
-                  A fresh copy is created on each repeat day, due at 7 PM, with the same people.
-                </p>
-              )}
-            </div>
-          )}
         </div>
 
         <div className="card space-y-4 p-5">
@@ -628,10 +519,7 @@ export function TaskCreateForm({
             hint="People who follow updates on this task"
             users={users}
             value={form.observerIds ?? []}
-            onChange={(ids) => {
-              setObserversTouched(true);
-              set('observerIds', ids);
-            }}
+            onChange={(ids) => set('observerIds', ids)}
           />
           <UserMultiSelect
             label="Participants"

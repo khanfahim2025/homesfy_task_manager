@@ -126,7 +126,7 @@ export const api = {
     }),
   updateUser: (
     id: string,
-    input: { name?: string; role?: string; team?: string; isActive?: boolean; defaultObserverIds?: string[] }
+    input: { name?: string; role?: string; team?: string; isActive?: boolean }
   ) =>
     request<{ user: User }>(`/users/${id}`, {
       method: 'PATCH',

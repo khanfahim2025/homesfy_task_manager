@@ -28,7 +28,6 @@ function toInitial(task: Task): Partial<TaskInput> {
     gtmBody: task.gtmBody ?? '',
     contentText: task.contentText ?? '',
     contentUrls: task.contentUrls ?? '',
-    recurrence: task.recurrence ?? null,
   };
 }
 

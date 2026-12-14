@@ -17,7 +17,6 @@ import {
   TEAM_LABELS,
   formatDateTime,
   TEAM_BADGE_STYLES,
-  describeRecurrence,
 } from '../lib/format';
 import { PriorityBadge, StatusBadge } from '../components/Badges';
 import { AttachmentThumbnailGrid } from '../components/AttachmentThumbnailGrid';
@@ -214,21 +213,6 @@ export function TaskDetail() {
                     {CATEGORY_LABELS[task.category]}
                   </span>
                 </div>
-                {(task.recurrence || task.recurrenceParentId) && (
-                  <p className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">
-                    <ArrowPathIcon className="h-3.5 w-3.5" />
-                    {task.recurrence ? (
-                      describeRecurrence(task.recurrence)
-                    ) : (
-                      <>
-                        Repeating task copy ·{' '}
-                        <Link to={`/tasks/${task.recurrenceParentId}`} className="underline">
-                          open original
-                        </Link>
-                      </>
-                    )}
-                  </p>
-                )}
               </div>
               {canEdit && (
                 <div className="flex shrink-0 items-center gap-2">

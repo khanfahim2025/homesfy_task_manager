@@ -35,10 +35,6 @@ import {
   formatDueDateTime,
   getAvatarColor,
   getInitials,
-  FINANCE_COLUMN_COLORS,
-  FINANCE_COLUMN_LABELS,
-  FINANCE_COLUMN_ORDER,
-  getFinanceColumn,
   getKanbanColumn,
   isOverdue,
 } from '../lib/format';
@@ -438,23 +434,16 @@ export function Tasks() {
     if (!b.dueDate) return -1;
     return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
   };
-  // Finance Team works by due date, so its board is bucketed by due date instead of status.
-  const financeView = team === 'finance' || (!team && user?.team === 'finance');
-  const grouped: { id: string; label: string; colorClass: string; tasks: Task[] }[] = financeView
-    ? FINANCE_COLUMN_ORDER.map((columnId) => ({
-        id: columnId,
-        label: FINANCE_COLUMN_LABELS[columnId],
-        colorClass: FINANCE_COLUMN_COLORS[columnId],
-        tasks: filteredTasks.filter((t) => getFinanceColumn(t) === columnId).sort(byDueDate),
-      }))
-    : KANBAN_COLUMN_ORDER.map((columnId) => ({
-        id: columnId,
-        label: KANBAN_COLUMN_LABELS[columnId],
-        colorClass: KANBAN_COLUMN_COLORS[columnId],
-        tasks: filteredTasks
-          .filter((t) => getKanbanColumn(t) === columnId)
-          .sort((a, b) => (columnId === 'due' ? byDueDate(a, b) : 0)),
-      }));
+  const grouped: { id: string; label: string; colorClass: string; tasks: Task[] }[] = KANBAN_COLUMN_ORDER.map(
+    (columnId) => ({
+      id: columnId,
+      label: KANBAN_COLUMN_LABELS[columnId],
+      colorClass: KANBAN_COLUMN_COLORS[columnId],
+      tasks: filteredTasks
+        .filter((t) => getKanbanColumn(t) === columnId)
+        .sort((a, b) => (columnId === 'due' ? byDueDate(a, b) : 0)),
+    })
+  );
 
   const totalCount = filteredTasks.length;
   const allCount = tasks.length;
@@ -464,7 +453,6 @@ export function Tasks() {
   const techCount = filteredTasks.filter((t) => t.team === 'tech').length;
   const digitalCount = filteredTasks.filter((t) => t.team === 'digital').length;
   const creativeCount = filteredTasks.filter((t) => t.team === 'creative').length;
-  const financeCount = filteredTasks.filter((t) => t.team === 'finance').length;
   const assignedToMeCount = filteredTasks.filter(
     (t) => t.assigneeId === user?.id || t.assignees?.some((u) => u.id === user?.id)
   ).length;
@@ -500,7 +488,7 @@ export function Tasks() {
                     <>
                       <span className="text-slate-300">•</span>
                       <span>
-                        Tech {techCount} · Digital {digitalCount} · Creative {creativeCount} · Finance {financeCount}
+                        Tech {techCount} · Digital {digitalCount} · Creative {creativeCount}
                       </span>
                     </>
                   )}
@@ -654,7 +642,7 @@ export function Tasks() {
               ))}
             </FilterSelect>
             <FilterSelect
-              label={financeView ? 'Assignee' : 'Owner'}
+              label="Owner"
               value={assignee}
               onChange={(value) => setParam('assignee', value)}
             >

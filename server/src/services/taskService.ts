@@ -1,4 +1,3 @@
-import { parseRecurrence } from '../lib/recurrence';
 import type { Prisma, PrismaClient, User } from '../generated/prisma/client';
 import { AppError } from '../lib/errors';
 import { domainToProjectName, normalizeDomain } from '../lib/domain';
@@ -43,13 +42,12 @@ export async function countsFor(db: PrismaClient, taskIds: string[]): Promise<Ma
 
 /** Works on a full task or a list row (which leaves out some long text, see TASK_LIST_OMIT). */
 export function serializeTask<
-  T extends Pick<TaskWithRelations, 'assignees' | 'observers' | 'participants' | 'recurrence'>,
+  T extends Pick<TaskWithRelations, 'assignees' | 'observers' | 'participants'>,
 >(task: T, counts: TaskCounts) {
-  const { assignees, observers, participants, recurrence, ...rest } = task;
+  const { assignees, observers, participants, ...rest } = task;
   return {
     ...rest,
     _count: counts,
-    recurrence: parseRecurrence(recurrence),
     assignees: assignees.map((row) => row.users),
     observers: observers.map((row) => row.users),
     participants: participants.map((row) => row.users),

@@ -6,7 +6,6 @@ import {
   KeyIcon,
   LinkIcon,
   MagnifyingGlassIcon,
-  PencilSquareIcon,
   PlusIcon,
   UserGroupIcon,
   XMarkIcon,
@@ -14,7 +13,6 @@ import {
 import { api, ApiError } from '../api/client';
 import type { Role, Team, User } from '../types';
 import { CopyButton } from '../components/CopyButton';
-import { UserMultiSelect } from '../components/UserMultiSelect';
 import { getAvatarColor, getInitials, TEAM_DESCRIPTIONS, TEAM_LABELS, TEAM_ORDER } from '../lib/format';
 import { isMainAdmin, ROLE_LABELS } from '../lib/roles';
 import { useAuth } from '../context/AuthContext';
@@ -25,7 +23,6 @@ const TEAM_DOT: Record<Team, string> = {
   tech: 'bg-[#2fc6f6]',
   digital: 'bg-violet-500',
   creative: 'bg-pink-500',
-  finance: 'bg-amber-500',
 };
 
 const ROLE_ORDER: Record<Role, number> = { super_admin: 0, admin: 1, manager: 2, member: 3 };
@@ -303,21 +300,17 @@ function AddUserModal({
 
 function UserRow({
   user,
-  allUsers,
   onUpdated,
 }: {
   user: User;
-  allUsers: User[];
   onUpdated: () => void;
 }) {
-  const qc = useQueryClient();
   const { user: me } = useAuth();
   const main = isMainAdmin(me);
   // Team admins can't change main admins.
   const locked = !main && user.role === 'super_admin';
   const [link, setLink] = useState<{ url: string; type: 'invite' | 'login' } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editingObservers, setEditingObservers] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const active = user.isActive !== false;
   const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : 'Something went wrong');
@@ -327,14 +320,6 @@ function UserRow({
     onSuccess: () => {
       setError(null);
       onUpdated();
-    },
-    onError: fail,
-  });
-  const observersMutation = useMutation({
-    mutationFn: (ids: string[]) => api.updateUser(user.id, { defaultObserverIds: ids }),
-    onSuccess: () => {
-      onUpdated();
-      void qc.invalidateQueries({ queryKey: ['users'] });
     },
     onError: fail,
   });
@@ -353,11 +338,6 @@ function UserRow({
     onSuccess: () => setSignedOut(true),
     onError: fail,
   });
-
-  const observerNames = (user.defaultObserverIds ?? [])
-    .map((id) => allUsers.find((u) => u.id === id)?.name.split(' ')[0])
-    .filter(Boolean)
-    .join(', ');
 
   return (
     <li className={`admin-user-row px-4 py-3 sm:px-5 ${active ? '' : 'opacity-60'}`}>
@@ -468,39 +448,6 @@ function UserRow({
           )}
         </div>
       </div>
-
-      {user.team === 'finance' && (
-        <div className="mt-2 pl-12 text-xs text-slate-500">
-          {editingObservers ? (
-            <div className="max-w-md">
-              <UserMultiSelect
-                label="Default observers"
-                hint={`Added when ${user.name.split(' ')[0]} is the assignee of a new Finance task`}
-                users={allUsers.filter((u) => u.id !== user.id && u.isActive !== false)}
-                value={user.defaultObserverIds ?? []}
-                onChange={(ids) => observersMutation.mutate(ids)}
-              />
-              <button
-                type="button"
-                className="mt-1.5 text-xs font-semibold text-[#1595c0] hover:underline"
-                onClick={() => setEditingObservers(false)}
-              >
-                Done
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="group inline-flex items-center gap-1.5 hover:text-slate-700"
-              onClick={() => setEditingObservers(true)}
-            >
-              <span className="font-medium text-slate-400">Default observers:</span>
-              <span>{observerNames || 'None'}</span>
-              <PencilSquareIcon className="h-3.5 w-3.5 opacity-0 transition group-hover:opacity-100" />
-            </button>
-          )}
-        </div>
-      )}
 
       {link && (
         <div className="mt-2 flex flex-wrap items-center gap-2 pl-12">
@@ -703,7 +650,7 @@ export function AdminUsers() {
                 </header>
                 <ul className="divide-y divide-slate-100">
                   {people.map((user) => (
-                    <UserRow key={user.id} user={user} allUsers={users} onUpdated={refresh} />
+                    <UserRow key={user.id} user={user} onUpdated={refresh} />
                   ))}
                 </ul>
               </section>

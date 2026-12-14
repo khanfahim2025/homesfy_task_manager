@@ -4,7 +4,6 @@ import { parseLocationEmbed } from '../lib/locationEmbed';
 import { normalizeDomain } from '../lib/domain';
 import { readTasksVersion } from '../live';
 import { AppError } from '../lib/errors';
-import { stringifyRecurrence } from '../lib/recurrence';
 import { timestampsForStatusChange } from '../lib/taskTimestamps';
 import {
   assertTaskAccess,
@@ -270,8 +269,6 @@ tasksRouter.post('/', async (c) => {
     priority: input.priority ?? 'medium',
     category,
     team,
-    // Repeating tasks are a Finance Team feature.
-    recurrence: team === 'finance' ? stringifyRecurrence(input.recurrence) : null,
     effortPoints: input.effortPoints ?? 5,
     dueDate: input.dueDate ? new Date(input.dueDate) : null,
     project: { connect: { id: projectId } },
@@ -344,12 +341,6 @@ tasksRouter.patch('/:id', async (c) => {
   if (input.priority !== undefined) data.priority = input.priority;
   if (input.category !== undefined) data.category = input.category;
   if (input.team !== undefined && isMainAdmin(user)) data.team = input.team;
-  const finalTeam = (data.team as typeof existing.team | undefined) ?? existing.team;
-  if (input.recurrence !== undefined) {
-    data.recurrence = finalTeam === 'finance' ? stringifyRecurrence(input.recurrence) : null;
-  } else if (finalTeam !== 'finance' && existing.recurrence) {
-    data.recurrence = null; // moved out of Finance: stop repeating
-  }
   if (input.effortPoints !== undefined && canManageTeam(user, existing.team)) {
     data.effortPoints = input.effortPoints;
   }
